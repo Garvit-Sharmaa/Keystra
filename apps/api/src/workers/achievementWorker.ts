@@ -63,21 +63,22 @@ export async function processAchievements(
 
   if (!toUnlock.length) return;
 
-  // Insert unlocked achievements and add XP
+  // Insert unlocked achievements and award canonical XP on users table (idempotent)
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     for (const a of toUnlock) {
-      await client.query(
+      const insertRes = await client.query(
         `INSERT INTO user_achievements (user_id, achievement_id)
-         VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+         VALUES ($1, $2)
+         ON CONFLICT DO NOTHING
+         RETURNING achievement_id`,
         [userId, a.id],
       );
-      await client.query(
-        `UPDATE user_statistics SET xp = xp + $1 WHERE user_id = $2`,
-        [a.xpReward, userId],
-      );
-      logger.info({ userId, slug: a.slug, xp: a.xpReward }, 'Achievement unlocked');
+      if ((insertRes.rowCount ?? 0) > 0 && a.xpReward > 0) {
+        await client.query('SELECT * FROM award_xp($1, $2)', [userId, a.xpReward]);
+        logger.info({ userId, slug: a.slug, xp: a.xpReward }, 'Achievement unlocked');
+      }
     }
     await client.query('COMMIT');
   } catch (err) {

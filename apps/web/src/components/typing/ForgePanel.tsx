@@ -233,7 +233,7 @@ export default function ForgePanel({
   const heatmapData = useKeyboardStore(selectHeatmapData);
   const status      = useTypingStore(selectStatus);
 
-  const { isLoading, error, hasData, refetch } = useWeakKeyHeatmap('accuracy');
+  const { isLoading, error, hasData, refetch } = useWeakKeyHeatmap('accuracy', false);
 
   // Sort by a composite score: errorRate (primary) + normalized latency (secondary)
   const weakKeys: WeakKey[] = React.useMemo(() => {
@@ -242,12 +242,22 @@ export default function ForgePanel({
 
     const maxLatency = Math.max(...entries.map(([, v]) => v.avgLatencyMs), 1);
 
+    const KEY_ID_TO_CHAR: Record<string, string> = {
+      'key-Space': ' ', 'key-Backquote': '`', 'key-Minus': '-', 'key-Equal': '=',
+      'key-BracketLeft': '[', 'key-BracketRight': ']', 'key-Backslash': '\\',
+      'key-Semicolon': ';', 'key-Quote': "'", 'key-Comma': ',', 'key-Period': '.',
+      'key-Slash': '/',
+    };
+
     return entries
       .filter(([, v]) => v.sampleCount >= 3) // need enough data for confidence
       .map(([keyId, v]) => {
-        // Extract keyChar from keyId — "key-KeyA" → "a", "key-Space" → " "
-        const rawChar = keyId.replace('key-Key', '').replace('key-', '');
-        const keyChar = rawChar === 'Space' ? ' ' : rawChar.toLowerCase();
+        let keyChar = KEY_ID_TO_CHAR[keyId];
+        if (!keyChar) {
+          if (keyId.startsWith('key-Key')) keyChar = keyId.slice(7).toLowerCase();
+          else if (keyId.startsWith('key-Digit')) keyChar = keyId.slice(9);
+          else keyChar = keyId.replace('key-', '').toLowerCase();
+        }
         return { keyChar, ...v };
       })
       .sort((a, b) => {

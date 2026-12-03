@@ -2,16 +2,16 @@
  * lessons.service.ts — Business logic for lesson retrieval and text generation.
  */
 
-import { pool }              from '../../config/database';
-import { MASTER_DICTIONARY } from '../../data/dictionary';
+import { pool }                 from '../../config/database';
+import { MASTER_DICTIONARY }    from '../../data/dictionary';
 import {
   CURRICULUM,
   getLessonById,
-  getLessonsWithLockStatus,
 } from '../../services/lesson/curriculum';
 import { generateSessionPayload } from '../../services/lesson/generationEngine';
-import { createError }           from '../../middleware/errorHandler';
-import type { LessonConfig }     from '@keystra/shared';
+import { createError }            from '../../middleware/errorHandler';
+import { listCompletedChapters }  from './chapterProgress.service';
+import { isLessonConfigUnlocked, type LessonConfig } from '@keystra/shared';
 
 
 export interface LessonListItem {
@@ -58,47 +58,20 @@ async function getUserWeakKeyChars(userId: string): Promise<string[]> {
   }
 }
 
-// Reads from user_lesson_progress (migration 008) which stores TEXT slugs.
-// This avoids the broken UUID FK on typing_sessions.lesson_id.
-async function getUserMaxStage(userId: string): Promise<number> {
+async function getCompletedChapterIds(userId: string): Promise<Set<string>> {
   try {
-    const lessonIds = CURRICULUM.map((l) => l.id);
-    const { rows } = await pool.query<{ lesson_slug: string }>(
-      `SELECT lesson_slug
-         FROM user_lesson_progress
-        WHERE user_id     = $1
-          AND lesson_slug = ANY($2::text[])`,
-      [userId, lessonIds],
-    );
-    const completedSlugs = new Set(rows.map((r) => r.lesson_slug));
-    // Sentinel MUST be -1, not 0.
-    // Lesson 1 has stage=0. Starting at 0 makes "nothing done" and "L1 done"
-    // indistinguishable — getLessonsWithLockStatus(0) runs for both cases,
-    // so the L2 lock state never changes after completing L1.
-    // With -1: fresh user → only L1 unlocked (stage 0 > -1+1 is false ✓).
-    // After L1 done: maxStage=0 → L2 unlocked (stage 1 > 0+1 is false ✓).
-    let maxStage = -1;
-    for (const lesson of CURRICULUM) {
-      if (completedSlugs.has(lesson.id)) maxStage = lesson.stage ?? 0;
-    }
-    return maxStage;
+    const rows = await listCompletedChapters(userId);
+    return new Set(rows.map((r) => r.chapterId));
   } catch {
-    return -1; // default: only lesson 1 unlocked (stage 0 > -1+1 is false)
+    return new Set();
   }
 }
 
-
-
-/** Return the full curriculum with per-user lock status. */
+/** Return the full generator preset list with lock status derived from chapter_progress. */
 export async function listLessons(userId?: string): Promise<LessonListItem[]> {
-  // Use -1 (not 0) as the "nothing completed" sentinel — consistent with
-  // getUserMaxStage(). Lesson 1 has stage=0; maxStage=0 would incorrectly
-  // unlock Lesson 2 for guests (1 > 0+1 is false). With -1, only L1 is
-  // unlocked for guests (0 > 0 is false; 1 > 0 is true → locked ✓).
-  const maxStage = userId ? await getUserMaxStage(userId) : -1;
-  const withLock = getLessonsWithLockStatus(maxStage);
+  const completedIds = userId ? await getCompletedChapterIds(userId) : new Set<string>();
 
-  return withLock.map((l) => ({
+  return CURRICULUM.map((l) => ({
     id:             l.id,
     name:           l.name,
     description:    l.description ?? '',
@@ -107,11 +80,11 @@ export async function listLessons(userId?: string): Promise<LessonListItem[]> {
     allowedCount:   l.allowedKeys.length,
     baseDifficulty: l.baseDifficulty,
     wordCount:      l.wordCount ?? 25,
-    locked:         l.locked,
+    locked:         !isLessonConfigUnlocked(l.id, completedIds),
   }));
 }
 
-/** Generate an adaptive practice session for a specific lesson. */
+/** Generate an adaptive practice session for a specific lesson generator preset. */
 export async function generateLesson(
   lessonId: string,
   userId:   string,
@@ -121,9 +94,9 @@ export async function generateLesson(
     throw createError(`Lesson "${lessonId}" not found`, 404, 'LESSON_NOT_FOUND');
   }
 
-  // Enforce lock bypass protection (Security Mismatch Fix)
-  const maxStage = await getUserMaxStage(userId);
-  if ((config.stage ?? 0) > maxStage + 1) {
+  // Enforce lock check strictly against chapter_progress (single source of truth)
+  const completedIds = await getCompletedChapterIds(userId);
+  if (!isLessonConfigUnlocked(lessonId, completedIds)) {
     throw createError(`Lesson "${lessonId}" is locked for this user.`, 403, 'LESSON_LOCKED');
   }
 

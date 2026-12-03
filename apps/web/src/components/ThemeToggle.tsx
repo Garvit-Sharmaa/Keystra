@@ -5,7 +5,7 @@ import { useTheme }            from 'next-themes';
 import { Sun, Moon }           from 'lucide-react';
 
 export function ThemeToggle() {
-  const { theme, setTheme } = useTheme();
+  const { resolvedTheme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
 
   // Only run on client — signals that hydration is complete
@@ -16,7 +16,7 @@ export function ThemeToggle() {
     return <div className="w-9 h-9" aria-hidden="true" />;
   }
 
-  const isDark = theme === 'dark';
+  const isDark = resolvedTheme === 'dark';
 
   return (
     <button

@@ -9,6 +9,7 @@ import {
   DIFFICULTY_MODIFIERS,
   type ApiDifficulty,
 } from './chapterMap';
+import { isChapterUnlocked } from '@keystra/shared';
 
 const MarkProgressSchema = z.object({
   chapterId:        z.string().regex(
@@ -74,6 +75,20 @@ export async function handleMarkProgress(
         error: {
           message: `Chapter "${chapterId}" does not exist in the curriculum`,
           code:    'CHAPTER_NOT_FOUND',
+        },
+      });
+      return;
+    }
+
+    // Enforce prerequisite unlock progression via chapter_progress
+    const completedRows = await listCompletedChapters(userId);
+    const completedIds  = new Set(completedRows.map((c) => c.chapterId));
+    if (!isChapterUnlocked(chapterId, completedIds)) {
+      res.status(403).json({
+        success: false,
+        error: {
+          message: `Chapter "${chapterId}" is locked — complete the previous lesson first`,
+          code:    'CHAPTER_LOCKED',
         },
       });
       return;

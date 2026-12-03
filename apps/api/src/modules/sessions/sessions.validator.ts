@@ -13,13 +13,21 @@ import { SessionSubmitSchema } from '@keystra/shared';
 export const SubmitSessionSchema = SessionSubmitSchema.superRefine((data, ctx) => {
   const { results, keystrokeEvents } = data;
 
-  // Server-side: keystroke count must be proportional to session length
+  // Server-side: keystroke count must be proportional to session length (both upper & lower bounds)
   const elapsedMin      = results.durationMs / 60_000;
-  const maxExpectedKeys = Math.ceil(results.rawWpm * 5 * elapsedMin * 1.4); // +40% buffer
+  const maxExpectedKeys = Math.ceil(Math.max(results.rawWpm, 10) * 5 * elapsedMin * 1.5);
   if (keystrokeEvents.length > maxExpectedKeys && keystrokeEvents.length > 50) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       message: `Too many keystroke events (${keystrokeEvents.length}) for reported duration/WPM`,
+      path: ['keystrokeEvents'],
+    });
+  }
+
+  if (results.totalChars >= 10 && keystrokeEvents.length < Math.floor(results.totalChars * 0.5)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `Too few keystroke events (${keystrokeEvents.length}) for reported totalChars (${results.totalChars})`,
       path: ['keystrokeEvents'],
     });
   }

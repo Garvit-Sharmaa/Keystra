@@ -21,7 +21,15 @@ import React from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { motion, AnimatePresence }    from 'framer-motion';
 import { RotateCcw, ChevronRight, GraduationCap, BarChart2, CheckCircle2, XCircle } from 'lucide-react';
-import { useTypingStore, selectResults } from '@/store/typingStore';
+import { useTypingStore, selectResults, selectSubmitState } from '@/store/typingStore';
+import { useUserStore, selectIsAuthed } from '@/store/userStore';
+
+function sanitizeInternalRoute(route: string | null): string | null {
+  if (!route) return null;
+  // Prevent Open Redirects: only allow relative in-app paths starting with single '/'
+  if (!route.startsWith('/') || route.startsWith('//')) return null;
+  return route;
+}
 
 
 const StatBlock = ({ label, value, sub }: {
@@ -35,14 +43,36 @@ const StatBlock = ({ label, value, sub }: {
 );
 
 
-function XpBadge({ wpm, accuracy }: { wpm: number; accuracy: number }) {
-  const xp = Math.round(wpm * 0.8 + accuracy * 0.5);
+function XpBadge({
+  xp,
+  status,
+  isAuthed,
+}: {
+  xp: number;
+  status: 'idle' | 'submitting' | 'success' | 'error' | 'flagged';
+  isAuthed: boolean;
+}) {
+  if (!isAuthed) return null;
+  if (status === 'flagged') {
+    return (
+      <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-incorrect/10 border border-incorrect/30 text-incorrect text-xs font-mono font-semibold">
+        Session flagged · 0 XP
+      </div>
+    );
+  }
+  if (status === 'submitting') {
+    return (
+      <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-violet/10 border border-violet/20 text-muted text-xs font-mono">
+        saving…
+      </div>
+    );
+  }
   if (xp <= 0) return null;
   return (
     <motion.div
       initial={{ scale: 0.6, opacity: 0 }}
       animate={{ scale: 1,   opacity: 1 }}
-      transition={{ delay: 0.4, type: 'spring', stiffness: 220, damping: 18 }}
+      transition={{ delay: 0.25, type: 'spring', stiffness: 220, damping: 18 }}
       className="flex items-center gap-1.5 px-3 py-1 rounded-full
                  bg-violet/15 border border-violet/30
                  text-violet-light text-xs font-mono font-semibold"
@@ -82,6 +112,8 @@ const ResultsPanel = React.memo(function ResultsPanel({
   onRestart: () => void;
 }) {
   const results      = useTypingStore(selectResults);
+  const submitState  = useTypingStore(selectSubmitState);
+  const isAuthed     = useUserStore(selectIsAuthed);
   const router       = useRouter();
   const searchParams = useSearchParams();
 
@@ -91,12 +123,12 @@ const ResultsPanel = React.memo(function ResultsPanel({
   const seconds = Math.round(durationMs / 1000);
 
   const isAcademy = searchParams.get('isAcademy') === '1';
-  const nextRoute = searchParams.get('nextRoute');       // /learn?autoLaunch=X or null
-  const reqWpm    = parseInt(searchParams.get('reqWpm') ?? '0', 10);
-  const reqAcc    = parseInt(searchParams.get('reqAcc') ?? '0', 10);
+  const nextRoute = sanitizeInternalRoute(searchParams.get('nextRoute'));
+  const reqWpm    = parseInt(searchParams.get('reqWpm') ?? '0', 10) || 0;
+  const reqAcc    = parseInt(searchParams.get('reqAcc') ?? '0', 10) || 0;
   const hasGate   = reqWpm > 0 || reqAcc > 0;
   const passed    = Math.round(wpm) >= reqWpm && Math.round(accuracy) >= reqAcc;
-  const canAdvance = nextRoute && (!hasGate || passed);
+  const canAdvance = Boolean(nextRoute && (!hasGate || passed));
 
   const topErrors = Object.entries(results.weakKeyMap)
     .sort(([, a], [, b]) => b.errors / b.total - a.errors / a.total)
@@ -106,7 +138,7 @@ const ResultsPanel = React.memo(function ResultsPanel({
     <div
       id="results-panel"
       className="results-enter absolute inset-0 flex flex-col items-center justify-center
-                 gap-6 bg-surface/95 backdrop-blur-sm rounded-2xl z-20 p-8"
+                 gap-6 bg-surface/[0.97] backdrop-blur-md rounded-2xl z-20 p-8 overflow-y-auto"
       role="dialog"
       aria-label="Session results"
     >
@@ -115,7 +147,7 @@ const ResultsPanel = React.memo(function ResultsPanel({
         <p className="text-muted text-sm font-mono">
           {seconds}s · {correctWords}/{totalWords} words correct
         </p>
-        <XpBadge wpm={wpm} accuracy={accuracy} />
+        <XpBadge xp={submitState.xpGained} status={submitState.status} isAuthed={isAuthed} />
       </div>
 
       <AnimatePresence>
@@ -175,16 +207,17 @@ const ResultsPanel = React.memo(function ResultsPanel({
             {canAdvance && (
               <button
                 id="next-chapter-btn"
+                disabled={submitState.status === 'submitting'}
                 onClick={() => router.push(nextRoute!)}
                 className="flex-1 flex items-center justify-center gap-2
-                           bg-correct hover:bg-correct/85
-                           text-slate-900 font-mono text-sm font-semibold
+                           bg-violet hover:bg-violet-light disabled:opacity-60 disabled:cursor-wait
+                           text-white font-mono text-sm font-semibold
                            px-4 py-2.5 rounded-xl
                            transition-all duration-150 active:scale-95
-                           shadow-[0_4px_16px_rgba(52,211,153,0.30)]"
+                           shadow-purple-glow"
                 autoFocus
               >
-                Next Chapter
+                {submitState.status === 'submitting' ? 'Saving…' : 'Next Chapter'}
                 <ChevronRight size={14} strokeWidth={2.5} />
               </button>
             )}
@@ -244,8 +277,8 @@ const ResultsPanel = React.memo(function ResultsPanel({
             <button
               id="next-chapter-btn"
               onClick={() => router.push(nextRoute!)}
-              className="flex items-center gap-2 bg-correct hover:bg-correct/80
-                         text-slate-900 font-medium px-6 py-3 rounded-xl
+              className="flex items-center gap-2 bg-violet hover:bg-violet-light
+                         text-white font-medium px-6 py-3 rounded-xl
                          transition-all duration-150 active:scale-95 shadow-md"
             >
               Next Chapter →

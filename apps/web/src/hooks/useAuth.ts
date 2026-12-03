@@ -1,82 +1,166 @@
 'use client';
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useUserStore } from '@/store/userStore';
 import { useAnalyticsStore } from '@/store/analyticsStore';
-import { authApi, ApiError } from '@/lib/api';
-import type { AuthTokens } from '@keystra/shared';
+import { useKeyboardStore } from '@/store/keyboardStore';
+import { authApi } from '@/lib/api';
 
-function setAccessTokenCookie(token: string) {
-  const isSecure = typeof window !== 'undefined' && window.location.protocol === 'https:' ? '; Secure' : '';
+// Module-level singleton refs prevent duplicate refresh chains across multiple hook callers
+let globalRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+let globalIsRefreshing = false;
+
+const PUBLIC_PATHS = ['/', '/practice', '/learn', '/login', '/register', '/oauth/callback'];
+
+function isPublicPath(pathname: string): boolean {
+  return PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+}
+
+export function setAccessTokenCookie(token: string) {
+  if (typeof document === 'undefined') return;
+  const isSecure = window.location.protocol === 'https:' ? '; Secure' : '';
   document.cookie = `accessToken=${token}; path=/; max-age=604800; SameSite=Lax${isSecure}`;
 }
 
-function clearAccessTokenCookie() {
-  const isSecure = typeof window !== 'undefined' && window.location.protocol === 'https:' ? '; Secure' : '';
+export function clearAccessTokenCookie() {
+  if (typeof document === 'undefined') return;
+  const isSecure = window.location.protocol === 'https:' ? '; Secure' : '';
   document.cookie = `accessToken=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax${isSecure}`;
 }
 
-export function useAuth() {
-  const router = useRouter();
-  const {
-    user, tokens, isHydrated,
-    setUser, setLoading, logout: storeLogout,
-  } = useUserStore();
+function clearCachedUserData() {
+  useAnalyticsStore.getState().invalidate();
+  useAnalyticsStore.getState().setWeakKeys([]);
+  useAnalyticsStore.setState({ todaySessions: 0, todayXp: 0 });
+  useKeyboardStore.setState({ heatmapData: {} });
+}
 
-  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isRefreshingRef = useRef(false);
+export function clearGlobalRefreshTimer() {
+  if (globalRefreshTimer) {
+    clearTimeout(globalRefreshTimer);
+    globalRefreshTimer = null;
+  }
+}
 
-  const doRefresh = useCallback(async (refreshToken: string) => {
-    if (isRefreshingRef.current) return;
-    isRefreshingRef.current = true;
-    try {
-      const newTokens = await authApi.refresh(refreshToken);
-      setAccessTokenCookie(newTokens.accessToken);
-      const profile = await authApi.me(newTokens.accessToken);
-      // Always get fresh user from store instead of closure
-      const currentUser = useUserStore.getState().user;
-      useUserStore.getState().setUser(
-        currentUser ?? {
-          id: profile.sub, email: profile.email, username: profile.username,
-          rank: profile.rank as any, xp: 0, createdAt: new Date(), updatedAt: new Date(),
-        },
-        newTokens,
-      );
-      scheduleRefresh(newTokens.expiresIn, newTokens.refreshToken);
-    } catch {
-      storeLogout();
-      clearAccessTokenCookie();
+export function scheduleGlobalRefresh(
+  expiresIn: number,
+  refreshToken: string,
+  onAuthFailure?: () => void,
+) {
+  clearGlobalRefreshTimer();
+  const delay = Math.max((expiresIn - 60) * 1000, 5000);
+  globalRefreshTimer = setTimeout(() => {
+    void executeTokenRefresh(refreshToken, onAuthFailure);
+  }, delay);
+}
+
+async function executeTokenRefresh(
+  refreshToken: string,
+  onAuthFailure?: () => void,
+) {
+  if (globalIsRefreshing) return;
+  globalIsRefreshing = true;
+  try {
+    const newTokens = await authApi.refresh(refreshToken);
+    setAccessTokenCookie(newTokens.accessToken);
+    const profile = await authApi.me(newTokens.accessToken);
+    const currentUser = useUserStore.getState().user;
+    useUserStore.getState().setUser(
+      currentUser
+        ? {
+            ...currentUser,
+            id: profile.sub,
+            email: profile.email,
+            username: profile.username,
+            rank: profile.rank as any,
+          }
+        : {
+            id: profile.sub,
+            email: profile.email,
+            username: profile.username,
+            rank: profile.rank as any,
+            xp: 0,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          },
+      newTokens,
+    );
+    scheduleGlobalRefresh(newTokens.expiresIn, newTokens.refreshToken, onAuthFailure);
+  } catch {
+    clearGlobalRefreshTimer();
+    clearCachedUserData();
+    useUserStore.getState().logout();
+    clearAccessTokenCookie();
+    onAuthFailure?.();
+  } finally {
+    globalIsRefreshing = false;
+  }
+}
+
+/**
+ * Mounted ONCE inside AuthProvider to manage hydration refresh and global 401 handling.
+ */
+export function useAuthLifecycle() {
+  const router     = useRouter();
+  const isHydrated = useUserStore((s) => s.isHydrated);
+
+  const handleFailureRedirect = useCallback(() => {
+    if (typeof window !== 'undefined' && !isPublicPath(window.location.pathname)) {
       router.push('/login');
-    } finally {
-      isRefreshingRef.current = false;
     }
-  }, [storeLogout, router]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const scheduleRefresh = useCallback((expiresIn: number, refreshToken: string) => {
-    if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
-    const delay = Math.max((expiresIn - 60) * 1000, 5000);
-    refreshTimerRef.current = setTimeout(() => doRefresh(refreshToken), delay);
-  }, [doRefresh]);
+  }, [router]);
 
   useEffect(() => {
     if (!isHydrated) return;
 
-    if (!tokens?.refreshToken) {
+    const refreshToken = useUserStore.getState().tokens?.refreshToken;
+    if (!refreshToken) {
       clearAccessTokenCookie();
       return;
     }
 
-    void doRefresh(tokens.refreshToken);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isHydrated]);
+    void executeTokenRefresh(refreshToken, handleFailureRedirect);
+
+    return () => {
+      clearGlobalRefreshTimer();
+    };
+  }, [isHydrated, handleFailureRedirect]);
+
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      if (globalIsRefreshing) return;
+      const currentTokens = useUserStore.getState().tokens;
+      if (currentTokens?.refreshToken) {
+        void executeTokenRefresh(currentTokens.refreshToken, handleFailureRedirect);
+      } else {
+        clearGlobalRefreshTimer();
+        clearCachedUserData();
+        useUserStore.getState().logout();
+        clearAccessTokenCookie();
+        handleFailureRedirect();
+      }
+    };
+    window.addEventListener('auth:401', handleUnauthorized);
+    return () => window.removeEventListener('auth:401', handleUnauthorized);
+  }, [handleFailureRedirect]);
+}
+
+export function useAuth() {
+  const router      = useRouter();
+  const user        = useUserStore((s) => s.user);
+  const tokens      = useUserStore((s) => s.tokens);
+  const setUser     = useUserStore((s) => s.setUser);
+  const setLoading  = useUserStore((s) => s.setLoading);
+  const storeLogout = useUserStore((s) => s.logout);
 
   const login = useCallback(async (email: string, password: string) => {
     setLoading(true);
     try {
       const result = await authApi.login({ email, password });
-      setAccessTokenCookie(result.accessToken);
       const profile = await authApi.me(result.accessToken);
+      clearCachedUserData();
+      setAccessTokenCookie(result.accessToken);
       setUser(
         {
           id: profile.sub, email: profile.email, username: profile.username,
@@ -84,12 +168,12 @@ export function useAuth() {
         },
         result,
       );
-      scheduleRefresh(result.expiresIn, result.refreshToken);
+      scheduleGlobalRefresh(result.expiresIn, result.refreshToken);
       router.push('/dashboard');
     } finally {
       setLoading(false);
     }
-  }, [setUser, setLoading, scheduleRefresh, router]);
+  }, [setUser, setLoading, router]);
 
   const register = useCallback(async (
     email: string, username: string, password: string,
@@ -97,9 +181,9 @@ export function useAuth() {
     setLoading(true);
     try {
       const result = await authApi.register({ email, username, password });
-
-      setAccessTokenCookie(result.accessToken);
       const profile = await authApi.me(result.accessToken);
+      clearCachedUserData();
+      setAccessTokenCookie(result.accessToken);
       setUser(
         {
           id: profile.sub, email: profile.email, username: profile.username,
@@ -107,41 +191,20 @@ export function useAuth() {
         },
         result,
       );
-      scheduleRefresh(result.expiresIn, result.refreshToken);
+      scheduleGlobalRefresh(result.expiresIn, result.refreshToken);
       router.push('/dashboard');
     } finally {
       setLoading(false);
     }
-  }, [setUser, setLoading, scheduleRefresh, router]);
+  }, [setUser, setLoading, router]);
 
   const logout = useCallback(() => {
-    if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
-    useAnalyticsStore.getState().invalidate();
-    useAnalyticsStore.getState().setWeakKeys([]);
+    clearGlobalRefreshTimer();
+    clearCachedUserData();
     storeLogout();
     clearAccessTokenCookie();
     router.push('/login');
   }, [storeLogout, router]);
-
-  useEffect(() => {
-    const handleUnauthorized = () => {
-      console.warn('[useAuth] Global 401 received.');
-      if (isRefreshingRef.current) {
-        console.info('[useAuth] Refresh in progress. Ignoring 401.');
-        return;
-      }
-      const currentTokens = useUserStore.getState().tokens;
-      if (currentTokens?.refreshToken) {
-        console.info('[useAuth] Attempting refresh instead of logout.');
-        void doRefresh(currentTokens.refreshToken);
-      } else {
-        console.warn('[useAuth] No refresh token available. Forcing logout.');
-        logout();
-      }
-    };
-    window.addEventListener('auth:401', handleUnauthorized);
-    return () => window.removeEventListener('auth:401', handleUnauthorized);
-  }, [logout, doRefresh]);
 
   return {
     user,

@@ -2,25 +2,12 @@
 import { pool }   from '../config/database';
 import { logger } from '../utils/logger';
 
-/**
- * Update the user's daily streak. Idempotent — calling multiple times on
- * the same day short-circuits immediately (lastDate === today guard).
- *
- * Called directly by the QStash God Handler. Safe to retry.
- */
+
 export async function processStreak(userId: string): Promise<void> {
   const today     = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
   const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
 
-  // All streak logic lives in SQL CASE expressions — no application-layer
-  // read-modify-write. The DB row lock during UPDATE prevents concurrent
-  // deliveries from racing. This is safe under any QStash retry scenario.
-  //
-  // Cases handled atomically:
-  //   • Row doesn't exist      → INSERT with streak=1
-  //   • last_active_date=today → DO NOTHING (idempotent same-day retry)
-  //   • last_active_date=yest  → current_streak + 1 (extend)
-  //   • Otherwise (gap)        → reset to 1
+  
   const { rows } = await pool.query<{ new_streak: number }>(`
     INSERT INTO user_streaks (user_id, current_streak, longest_streak, last_active_date)
     VALUES ($1, 1, 1, $2::date)
@@ -47,21 +34,23 @@ export async function processStreak(userId: string): Promise<void> {
 
   const newStreak = rows[0]?.new_streak ?? 1;
 
-  // Sync denormalized streak_days to user_statistics
+  // Upsert denormalized streak_days to user_statistics (safe even if stats row doesn't exist yet)
   await pool.query(
-    'UPDATE user_statistics SET streak_days = $1 WHERE user_id = $2',
-    [newStreak, userId],
+    `INSERT INTO user_statistics (user_id, streak_days)
+     VALUES ($1, $2)
+     ON CONFLICT (user_id) DO UPDATE SET streak_days = EXCLUDED.streak_days`,
+    [userId, newStreak],
   );
 
   logger.info({ userId, streak: newStreak }, 'Streak updated (atomic)');
 }
 
 
-/* ═══════════════════════════════════════════════════════════════════════════
+/* 
    === BACKUP: OLD BULLMQ ===
    Original BullMQ Worker consumer. Kept verbatim for instant rollback.
    To revert: uncomment this block and remove the export from processStreak.
-   ═══════════════════════════════════════════════════════════════════════════
+  
 
 import { Worker, Job } from 'bullmq';
 import { redis } from '../config/redis';
@@ -87,4 +76,4 @@ export function startStreakWorker(): Worker {
 }
 
    === END BACKUP: OLD BULLMQ ===
-   ═══════════════════════════════════════════════════════════════════════════ */
+  */

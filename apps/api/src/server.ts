@@ -1,6 +1,6 @@
 
-import { env }                    from './config/env';
-import { checkDatabaseConnection } from './config/database';
+import { env }                          from './config/env';
+import { checkDatabaseConnection, pool } from './config/database';
 import { createApp }              from './app';
 import { logger }                 from './utils/logger';
 
@@ -68,7 +68,12 @@ async function bootstrap(): Promise<void> {
   const shutdown = async (signal: string) => {
     logger.info(`${signal} received — shutting down gracefully`);
     server.close(async () => {
-      logger.info('HTTP server closed');
+      try {
+        await pool.end();
+        logger.info('HTTP server and PostgreSQL pool closed');
+      } catch (err) {
+        logger.error({ err }, 'Error closing PostgreSQL pool');
+      }
       process.exit(0);
     });
 

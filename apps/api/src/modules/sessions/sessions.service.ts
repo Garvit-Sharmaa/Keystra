@@ -2,9 +2,11 @@ import { PoolClient } from 'pg';
 import { pool, withTransaction } from '../../config/database';
 import { dispatchSessionJobs }    from '../../config/bullmq';
 import { validateSession }        from '../../utils/antiCheat';
-import { calculateSessionXp, getRankForXp } from '@keystra/shared';
+import { calculateSessionXp, getRankForXp, isChapterUnlocked } from '@keystra/shared';
 import { createError }            from '../../middleware/errorHandler';
 import { logger }                 from '../../utils/logger';
+import { CHAPTER_MAP, DIFFICULTY_MODIFIERS, type ApiDifficulty } from '../lessons/chapterMap';
+import { listCompletedChapters, markChapterComplete } from '../lessons/chapterProgress.service';
 import type { SubmitSessionPayload } from './sessions.validator';
 
 const LESSON_PASS_ACCURACY = 80;  // % — adjustable
@@ -97,9 +99,9 @@ export async function submitSession(
           userId,
           Math.round(results.wpm),
           Math.round(results.rawWpm),
-          Math.round(results.accuracy),
+          Math.round(results.accuracy * 100) / 100,
           consistency,
-          Math.round(results.durationMs),   // safety net: DB column is integer
+          Math.max(1, Math.round(results.durationMs)),
           config.mode,
           config.language,
           results.totalWords,
@@ -135,35 +137,39 @@ export async function submitSession(
         newLevel = uRows[0]?.level ?? 1;
       }
 
-      // 3c. Check achievements (non-fatal if it fails)
+      // 3c. Check achievements (only for non-flagged sessions; SAVEPOINT prevents aborting outer tx)
       let achievements: Array<{ slug: string; xp_reward: number }> = [];
-      try {
-        const { rows: sCount } = await client.query<{ count: string }>(
-          'SELECT COUNT(*) FROM typing_sessions WHERE user_id = $1 AND is_flagged = false',
-          [userId],
-        );
-        const totalSessions = parseInt(sCount[0].count, 10);
-
-        const { rows: achRows } = await client.query<{ slug: string; xp_reward: number }>(
-          'SELECT slug, xp_reward FROM check_session_achievements($1, $2, $3, $4)',
-          [userId, results.wpm, results.accuracy, totalSessions],
-        );
-        achievements = achRows;
-
-        // Award XP for newly unlocked achievements
-        const achievementXp = achievements.reduce((s, a) => s + a.xp_reward, 0);
-        if (achievementXp > 0) {
-          const { rows: bonusRows } = await client.query<{ new_xp: number; new_level: number; leveled_up: boolean }>(
-            'SELECT * FROM award_xp($1, $2)', [userId, achievementXp],
+      if (!isFlagged) {
+        try {
+          await client.query('SAVEPOINT ach_check');
+          const { rows: sCount } = await client.query<{ count: string }>(
+            'SELECT COUNT(*) FROM typing_sessions WHERE user_id = $1 AND is_flagged = false',
+            [userId],
           );
-          if (bonusRows[0]) {
-            newXp     = bonusRows[0].new_xp;
-            newLevel  = bonusRows[0].new_level;
-            leveledUp = leveledUp || bonusRows[0].leveled_up;
+          const totalSessions = parseInt(sCount[0].count, 10);
+
+          const { rows: achRows } = await client.query<{ slug: string; xp_reward: number }>(
+            'SELECT slug, xp_reward FROM check_session_achievements($1, $2, $3, $4)',
+            [userId, Math.round(results.wpm), Math.round(results.accuracy * 100) / 100, totalSessions],
+          );
+          achievements = achRows;
+
+          const achievementXp = achievements.reduce((s, a) => s + a.xp_reward, 0);
+          if (achievementXp > 0) {
+            const { rows: bonusRows } = await client.query<{ new_xp: number; new_level: number; leveled_up: boolean }>(
+              'SELECT * FROM award_xp($1, $2)', [userId, achievementXp],
+            );
+            if (bonusRows[0]) {
+              newXp     = bonusRows[0].new_xp;
+              newLevel  = bonusRows[0].new_level;
+              leveledUp = leveledUp || bonusRows[0].leveled_up;
+            }
           }
+          await client.query('RELEASE SAVEPOINT ach_check');
+        } catch (achErr) {
+          await client.query('ROLLBACK TO SAVEPOINT ach_check').catch(() => {});
+          logger.warn({ achErr }, 'Achievement check failed (non-fatal)');
         }
-      } catch (achErr) {
-        logger.warn({ achErr }, 'Achievement check failed (non-fatal)');
       }
 
       return {
@@ -177,49 +183,58 @@ export async function submitSession(
       };
     });
 
-  if (!isFlagged || antiCheatResult.confidence > 0.5) {
-    await dispatchSessionJobs(sessionId, userId, results.wpm, results.accuracy);
+  if (!isFlagged) {
+    try {
+      await dispatchSessionJobs(
+        sessionId,
+        userId,
+        Math.round(results.wpm),
+        Math.round(results.accuracy),
+      );
+    } catch (dispatchErr) {
+      // Session & XP are already committed — do not return 500 and trigger duplicate client retries
+      logger.error({ dispatchErr, sessionId, userId }, 'Failed to dispatch post-session jobs (non-fatal)');
+    }
   }
 
-  // If this was a lesson session that meets the pass threshold, record it
-  // in user_lesson_progress. The lessons API reads from this table to derive
-  // each user's unlock state. Upsert is idempotent — replaying is safe.
-  //
-  // THRESHOLD NOTE:
-  //   We use results.rawWpm (totalChars / 5 / elapsedMin) NOT results.wpm
-  //   (correctWords / elapsedMin). On longer-word lessons (4+), beginners
-  //   often correct mistakes mid-word, which resets word-level correctness and
-  //   collapses wpm to near-zero even at a reasonable typing speed. rawWpm is
-  //   the standard character-throughput metric and is unaffected by
-  //   mid-word corrections — the accuracy gate already penalises errors.
-  const lessonSlug = config.lessonId;
-  logger.info({
-    userId, lessonSlug,
-    wpm:      results.wpm,
-    rawWpm:   results.rawWpm,
-    accuracy: results.accuracy,
-    passAccuracy: LESSON_PASS_ACCURACY,
-    passWpm:      LESSON_PASS_WPM,
-    isFlagged,
-  }, 'Lesson progression gate check');
+  // Authoritative server-side Academy chapter progress (single source of truth: chapter_progress)
+  const chapterId  = config.chapterId;
+  const difficulty = (config.difficulty ?? 'easy') as ApiDifficulty;
 
-  if (
-    lessonSlug &&
-    !isFlagged &&
-    results.accuracy >= LESSON_PASS_ACCURACY &&
-    results.rawWpm   >= LESSON_PASS_WPM
-  ) {
-    try {
-      await pool.query(
-        `INSERT INTO user_lesson_progress (user_id, lesson_slug)
-         VALUES ($1, $2)
-         ON CONFLICT (user_id, lesson_slug) DO NOTHING`,
-        [userId, lessonSlug],
-      );
-      logger.info({ userId, lessonSlug }, 'Lesson progress recorded');
-    } catch (progressErr) {
-      // Non-fatal: log and continue — don't fail the whole request
-      logger.warn({ progressErr, lessonSlug }, 'Failed to record lesson progress (non-fatal)');
+  if (chapterId && !isFlagged) {
+    const chapterMeta = CHAPTER_MAP.get(chapterId);
+    if (chapterMeta) {
+      try {
+        const completedRows = await listCompletedChapters(userId);
+        const completedIds  = new Set(completedRows.map((c) => c.chapterId));
+        if (isChapterUnlocked(chapterId, completedIds)) {
+          const achievedWpm = Math.round(results.wpm);
+          const achievedAcc = Math.round(results.accuracy);
+          let passed = true;
+
+          if (chapterMeta.type === 'test' && chapterMeta.basePassingWpm !== undefined) {
+            const mod    = DIFFICULTY_MODIFIERS[difficulty];
+            const reqWpm = Math.round(chapterMeta.basePassingWpm * mod.wpmMultiplier);
+            const reqAcc = mod.accuracyReq;
+            passed = achievedWpm >= reqWpm && achievedAcc >= reqAcc;
+          }
+
+          if (passed) {
+            await markChapterComplete({
+              userId,
+              chapterId,
+              difficulty,
+              wpmAchieved: achievedWpm,
+              accuracyAchieved: achievedAcc,
+            });
+            logger.info({ userId, chapterId, difficulty, achievedWpm, achievedAcc }, 'Chapter progress recorded');
+          }
+        } else {
+          logger.warn({ userId, chapterId }, 'Ignoring chapter progress for locked chapter');
+        }
+      } catch (progressErr) {
+        logger.warn({ progressErr, chapterId }, 'Failed to record chapter progress (non-fatal)');
+      }
     }
   }
 
@@ -243,7 +258,7 @@ export async function getUserSessions(
 ): Promise<object[]> {
   const { rows } = await pool.query(
     `SELECT id, wpm, raw_wpm, accuracy, consistency, duration_ms,
-            mode, language, correct_words, total_words_count,
+            mode, language, correct_words,
             word_count, is_flagged, completed_at
      FROM typing_sessions
      WHERE user_id = $1 AND is_flagged = false

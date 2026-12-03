@@ -1,88 +1,111 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
-import { useTypingStore, selectStatus, selectResults, selectConfig, selectWords } from '@/store/typingStore';
+import { useEffect } from 'react';
+import {
+  useTypingStore,
+  selectStatus,
+  selectResults,
+  selectConfig,
+  selectSubmitState,
+  type SessionSubmitState,
+} from '@/store/typingStore';
 import { useUserStore, selectTokens } from '@/store/userStore';
 import { useAnalyticsStore } from '@/store/analyticsStore';
 import { sessionsApi, ApiError } from '@/lib/api';
 import type { SessionSubmitPayload } from '@keystra/shared';
 
-export interface SubmitState {
-  status: 'idle' | 'submitting' | 'success' | 'error' | 'flagged';
-  xpGained: number;
-  sessionId?: string;
-  error?: string;
-}
+export type SubmitState = SessionSubmitState;
 
 // Module-level ref to avoid re-submitting same session
 const lastSubmittedResultsRef = { current: null as object | null };
 
 export function useSessionSubmit(): SubmitState {
-  const status    = useTypingStore(selectStatus);
-  const results   = useTypingStore(selectResults);
-  const config    = useTypingStore(selectConfig);
-  const words     = useTypingStore(selectWords);
-  const tokens    = useUserStore(selectTokens);
-  const invalidate= useAnalyticsStore((s) => s.invalidate);
-
-  const submitStateRef = useRef<SubmitState>({ status: 'idle', xpGained: 0 });
+  const status         = useTypingStore(selectStatus);
+  const results        = useTypingStore(selectResults);
+  const config         = useTypingStore(selectConfig);
+  const submitState    = useTypingStore(selectSubmitState);
+  const setSubmitState = useTypingStore((s) => s.setSubmitState);
+  const tokens         = useUserStore(selectTokens);
+  const invalidate     = useAnalyticsStore((s) => s.invalidate);
 
   useEffect(() => {
-    // Only fire when session just finished
     if (status !== 'finished' || !results) return;
-    // Prevent double-submission for the same results object
     if (lastSubmittedResultsRef.current === results) return;
-    // Skip if not authenticated — guest mode
     if (!tokens?.accessToken) return;
 
-    lastSubmittedResultsRef.current = results;
-    submitStateRef.current = { status: 'submitting', xpGained: 0 };
+    // Guard: never submit sentinel CONFIG-ERROR or empty 0-char sessions
+    const liveWords = useTypingStore.getState().words;
+    if (
+      liveWords[0] === 'CONFIG-ERROR' ||
+      results.totalChars <= 0 ||
+      results.keystrokeEvents.length === 0
+    ) {
+      return;
+    }
 
-    // Sanitize lessonId: Zod's min(1) rejects empty strings.
-    // For free-practice sessions the key must be completely absent from the payload.
-    const lessonId = config.lessonId || undefined; // coerce '' | null → undefined
+    lastSubmittedResultsRef.current = results;
+    setSubmitState({ status: 'submitting', xpGained: 0 });
+
+    const lessonId = config.lessonId || undefined;
+
+    // Attach Academy chapter metadata from URL when running an Academy session
+    let chapterId: string | undefined;
+    let difficulty: 'easy' | 'intermediate' | 'professional' | undefined;
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get('isAcademy') === '1') {
+        const ch = sp.get('chapterId')?.trim();
+        const df = sp.get('difficulty');
+        if (ch) chapterId = ch;
+        if (df === 'easy' || df === 'intermediate' || df === 'professional') {
+          difficulty = df;
+        }
+      }
+    }
 
     const payload: SessionSubmitPayload = {
       config: {
         mode:      config.mode,
-        duration:  Math.round(config.duration),
-        wordCount: Math.round(config.wordCount),
+        duration:  Math.max(0, Math.round(config.duration)),
+        wordCount: Math.max(0, Math.round(config.wordCount)),
         language:  config.language,
-        ...(lessonId ? { lessonId } : {}),   // omit key entirely when falsy
+        ...(lessonId ? { lessonId } : {}),
+        ...(chapterId ? { chapterId } : {}),
+        ...(difficulty ? { difficulty } : {}),
       },
       results: {
-        wpm:          Math.round(results.wpm),
-        rawWpm:       Math.round(results.rawWpm),
-        accuracy:     Math.round(results.accuracy),
-        correctWords: results.correctWords,      // already integer (char counter)
-        totalWords:   results.totalWords,        // already integer (char counter)
-        correctChars: results.correctChars,      // already integer (char counter)
-        totalChars:   results.totalChars,        // already integer (char counter)
-        durationMs:   Math.round(results.durationMs), // root cause: high-precision float
+        wpm:          Math.max(0, Math.round(results.wpm)),
+        rawWpm:       Math.max(0, Math.round(results.rawWpm)),
+        accuracy:     Math.min(100, Math.max(0, Math.round(results.accuracy))),
+        correctWords: Math.max(0, results.correctWords),
+        totalWords:   Math.max(1, results.totalWords),
+        correctChars: Math.max(0, results.correctChars),
+        totalChars:   Math.max(1, results.totalChars),
+        durationMs:   Math.max(1, Math.round(results.durationMs)),
       },
       keystrokeEvents: results.keystrokeEvents,
     };
 
-
     sessionsApi.submit(payload, tokens.accessToken)
       .then(({ xpGained, isFlagged, sessionId }) => {
-        submitStateRef.current = {
+        setSubmitState({
           status:    isFlagged ? 'flagged' : 'success',
           xpGained,
           sessionId,
-        };
-        // Invalidate analytics cache so dashboard refetches
+        });
         invalidate();
       })
       .catch((err: ApiError | Error) => {
-        submitStateRef.current = {
+        // Clear dedupe guard on error so user/retry can re-attempt if needed
+        lastSubmittedResultsRef.current = null;
+        setSubmitState({
           status: 'error',
           xpGained: 0,
           error: err.message,
-        };
+        });
         console.error('Session submission failed:', err.message);
       });
-  }, [status, results, tokens, config, invalidate]);
+  }, [status, results, tokens, config, invalidate, setSubmitState]);
 
-  return submitStateRef.current;
+  return submitState;
 }

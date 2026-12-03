@@ -137,16 +137,20 @@ const XP_THRESHOLDS: Record<UserRank, [number, number]> = {
 };
 
 export function XpBar({ xp, rank }: { xp: number; rank: UserRank }) {
-  const [min, max] = XP_THRESHOLDS[rank] ?? [0, 1000];
-  const pct = rank === 'legend' ? 100 : Math.min(100, Math.round(((xp - min) / (max - min)) * 100));
-  const trackBg = RANK_GRADIENTS[rank] || 'var(--violet)';
-  const trackShadow = RANK_SHADOWS[rank] || '0 0 12px var(--violet-dim)';
+  const safeRank: UserRank = rank in XP_THRESHOLDS ? rank : 'bronze';
+  const [min, max] = XP_THRESHOLDS[safeRank];
+  const pct = safeRank === 'legend'
+    ? 100
+    : Math.min(100, Math.max(0, Math.round(((xp - min) / (max - min)) * 100)));
+  const remaining = Math.max(0, max - xp);
+  const trackBg = RANK_GRADIENTS[safeRank];
+  const trackShadow = RANK_SHADOWS[safeRank];
 
   return (
     <div className="flex flex-col gap-3">
       {/* Rank badge + XP label */}
       <div className="flex items-center justify-between">
-        <RankBadge rank={rank} />
+        <RankBadge rank={safeRank} />
         <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
           {xp.toLocaleString()} <span className="text-slate-400 dark:text-slate-600">XP</span>
         </span>
@@ -177,13 +181,13 @@ export function XpBar({ xp, rank }: { xp: number; rank: UserRank }) {
       </div>
 
       {/* Next rank label */}
-      {rank !== 'legend' && (
+      {safeRank !== 'legend' && (
         <div className="flex items-center justify-between">
           <span className="text-[10px] font-mono text-slate-400 dark:text-slate-600">
             {pct}% complete
           </span>
           <span className="text-[10px] font-mono text-slate-400 dark:text-slate-600">
-            {(max - xp).toLocaleString()} XP → {RANK_NEXT[rank] || 'Next'}
+            {remaining.toLocaleString()} XP → {RANK_NEXT[safeRank]}
           </span>
         </div>
       )}

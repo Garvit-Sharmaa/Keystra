@@ -44,12 +44,13 @@ export function RankProgressBar({
   trackHeight = 8,
   showLabel   = true,
 }: RankProgressBarProps) {
-  const [min, max] = XP_THRESHOLDS[rank] ?? [0, 1000];
-  const pct = rank === 'legend'
+  const safeRank: UserRank = rank in XP_THRESHOLDS ? rank : 'bronze';
+  const [min, max] = XP_THRESHOLDS[safeRank];
+  const pct = safeRank === 'legend'
     ? 100
     : Math.min(100, Math.max(0, Math.round(((xp - min) / (max - min)) * 100)));
 
-  const { fill, glow } = GRADIENTS[rank];
+  const { fill, glow } = GRADIENTS[safeRank];
 
   return (
     <div className="flex flex-col gap-1.5 w-full">
@@ -88,11 +89,11 @@ export function RankProgressBar({
           <span className="text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-600">
             {pct}%
           </span>
-          {rank !== 'legend' && (
+          {safeRank !== 'legend' && (
             <span className="text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-600">
-              {(max - xp).toLocaleString()} XP to{' '}
+              {Math.max(0, max - xp).toLocaleString()} XP to{' '}
               {{ bronze:'Silver', silver:'Gold', gold:'Diamond',
-                 diamond:'Master', master:'Legend', legend:'MAX' }[rank]}
+                 diamond:'Master', master:'Legend', legend:'MAX' }[safeRank]}
             </span>
           )}
         </div>

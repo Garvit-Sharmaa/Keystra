@@ -53,6 +53,7 @@ export class AdaptiveTextGenerator {
 
     const n = dictionary.length;
     const prefixSums = new Float64Array(n); // Float64 to avoid overflow with large dictionaries
+    const normalizedWeak = weakKeys.map((k) => k.toLowerCase());
 
     let totalWeight = 0;
 
@@ -64,11 +65,11 @@ export class AdaptiveTextGenerator {
       // Add multiplier for occurrences of weak keys
       for (let charIndex = 0; charIndex < word.length; charIndex++) {
         const char = word[charIndex].toLowerCase();
-        if (char === weakKeys[0]) {
+        if (char === normalizedWeak[0]) {
           weight += 10; // Heaviest penalty for #1 weakest key
-        } else if (char === weakKeys[1]) {
+        } else if (char === normalizedWeak[1]) {
           weight += 6;  // Medium penalty for #2
-        } else if (char === weakKeys[2]) {
+        } else if (char === normalizedWeak[2]) {
           weight += 3;  // Light penalty for #3
         }
       }

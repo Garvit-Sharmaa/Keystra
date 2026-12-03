@@ -8,11 +8,35 @@
  */
 
 import React from 'react';
-import { useTypingStore, selectTimeLeft, selectStatus } from '@/store/typingStore';
+import {
+  useTypingStore,
+  selectTimeLeft,
+  selectStatus,
+  selectConfig,
+  selectWords,
+  selectLiveStats,
+} from '@/store/typingStore';
 
 const SessionTimer = React.memo(function SessionTimer() {
   const timeRemaining = useTypingStore(selectTimeLeft);
   const status        = useTypingStore(selectStatus);
+  const config        = useTypingStore(selectConfig);
+  const words         = useTypingStore(selectWords);
+  const { wordProgress } = useTypingStore(selectLiveStats);
+
+  if (config.mode !== 'time') {
+    const total = words.length || config.wordCount;
+    return (
+      <div
+        id="session-timer"
+        className="stat-value tabular-nums text-violet-light transition-colors duration-300"
+        aria-live="polite"
+        aria-label={`Words completed: ${wordProgress} of ${total}`}
+      >
+        {wordProgress}<span className="text-base text-untyped">/{total}</span>
+      </div>
+    );
+  }
 
   const minutes = Math.floor(timeRemaining / 60);
   const seconds = timeRemaining % 60;

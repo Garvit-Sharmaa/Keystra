@@ -1,21 +1,4 @@
 'use client';
-/**
- * WeakKeyHeatmap — Canvas-rendered QWERTY keyboard heatmap.
- *
- * WHY CANVAS and not React DOM nodes?
- *   • 47 keys × styled divs = 47 React nodes, each with event handlers,
- *     style recalculations, and layout reflows.
- *   • Canvas: a single <canvas> element. Rendering is pure pixel operations.
- *     No layout reflows. Tooltip handled via mousemove on the single element.
- *   • This is 10-50× faster than the DOM approach for this use case.
- *
- * Color encoding:
- *   error_rate = 0%        → #1a1a2e  (surface, no highlight)
- *   error_rate = 5–15%     → interpolate surface → amber
- *   error_rate > 15%       → interpolate amber → red
- */
-
-'use client';
 
 import React, { useEffect, useRef, useCallback, useState } from 'react';
 import { useTheme } from 'next-themes';

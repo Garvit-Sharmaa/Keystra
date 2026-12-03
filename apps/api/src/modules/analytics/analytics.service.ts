@@ -1,17 +1,31 @@
 import { pool } from '../../config/database';
+import { getRankForXp } from '@keystra/shared';
 
 export async function getDashboardData(userId: string) {
+  const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+
   const [statsResult, historyResult] = await Promise.all([
-    // Denormalized stats row — instant read
+    // Canonical XP & level from users; aggregate counters from user_statistics; active streak from user_streaks
     pool.query(
-      `SELECT us.total_sessions, us.avg_wpm, us.best_wpm, us.avg_raw_wpm,
-              us.avg_accuracy, us.avg_consistency, us.total_time_ms,
-              us.streak_days, us.last_activity_at,
-              u.xp, u.level
-       FROM user_statistics us
-       JOIN users u ON u.id = us.user_id
-       WHERE us.user_id = $1`,
-      [userId],
+      `SELECT COALESCE(us.total_sessions, 0)  AS total_sessions,
+              COALESCE(us.avg_wpm, 0)         AS avg_wpm,
+              COALESCE(us.best_wpm, 0)        AS best_wpm,
+              COALESCE(us.avg_raw_wpm, 0)     AS avg_raw_wpm,
+              COALESCE(us.avg_accuracy, 0)    AS avg_accuracy,
+              COALESCE(us.avg_consistency, 0) AS avg_consistency,
+              COALESCE(us.total_time_ms, 0)   AS total_time_ms,
+              us.last_activity_at,
+              COALESCE(u.xp, 0)               AS xp,
+              COALESCE(u.level, 1)            AS level,
+              CASE
+                WHEN st.last_active_date >= $2::date THEN COALESCE(st.current_streak, 0)
+                ELSE 0
+              END AS active_streak_days
+       FROM users u
+       LEFT JOIN user_statistics us ON us.user_id = u.id
+       LEFT JOIN user_streaks    st ON st.user_id = u.id
+       WHERE u.id = $1`,
+      [userId, yesterday],
     ),
     // Last 30 sessions for WPM progression chart
     pool.query(
@@ -31,27 +45,31 @@ export async function getDashboardData(userId: string) {
   ]);
 
   const stats = statsResult.rows[0] ?? {
-    total_sessions: 0, avg_wpm: 0, best_wpm: 0, avg_accuracy: 0,
-    streak_days: 0, xp: 0, level: 1,
+    total_sessions: 0, avg_wpm: 0, best_wpm: 0, avg_raw_wpm: 0,
+    avg_accuracy: 0, avg_consistency: 0, total_time_ms: 0,
+    active_streak_days: 0, xp: 0, level: 1,
   };
+
+  const xp = Number(stats.xp ?? 0);
 
   return {
     stats: {
-      totalSessions: stats.total_sessions,
-      avgWpm:        Math.round(stats.avg_wpm),
-      bestWpm:       stats.best_wpm,
-      avgRawWpm:     Math.round(stats.avg_raw_wpm ?? 0),
-      avgAccuracy:   Math.round(stats.avg_accuracy * 10) / 10,
-      avgConsistency:Math.round(stats.avg_consistency ?? 0),
-      totalTimeMs:   stats.total_time_ms ?? 0,
-      streakDays:    stats.streak_days,
-      xp:            stats.xp,
-      rank:          `Level ${stats.level}`, // Map level to the UI rank field
+      totalSessions:  Number(stats.total_sessions ?? 0),
+      avgWpm:         Math.round(Number(stats.avg_wpm ?? 0)),
+      bestWpm:        Number(stats.best_wpm ?? 0),
+      avgRawWpm:      Math.round(Number(stats.avg_raw_wpm ?? 0)),
+      avgAccuracy:    Math.round(Number(stats.avg_accuracy ?? 0) * 10) / 10,
+      avgConsistency: Math.round(Number(stats.avg_consistency ?? 0)),
+      totalTimeMs:    Number(stats.total_time_ms ?? 0),
+      streakDays:     Number(stats.active_streak_days ?? 0),
+      xp,
+      level:          Number(stats.level ?? 1),
+      rank:           getRankForXp(xp),
     },
     wpmHistory: historyResult.rows.map((r) => ({
       sessionIndex: Number(r.session_index),
-      wpm:          r.wpm,
-      accuracy:     Math.round(r.accuracy),
+      wpm:          Number(r.wpm),
+      accuracy:     Math.round(Number(r.accuracy)),
       completedAt:  r.completed_at,
     })),
   };

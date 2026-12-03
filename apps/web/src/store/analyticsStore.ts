@@ -3,9 +3,13 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import type { DashboardData, WeakKeyAnalysis } from '@keystra/shared';
 
-/** ISO date string: 'YYYY-MM-DD' */
+/** Local calendar date string: 'YYYY-MM-DD' */
 function todayStr(): string {
-  return new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
 interface AnalyticsState {
@@ -61,6 +65,15 @@ export const useAnalyticsStore = create<AnalyticsState>()(
         todaySessions: s.todaySessions,
         todayXp:       s.todayXp,
       }),
+      onRehydrateStorage: () => (state) => {
+        if (state && state.todayDate !== todayStr()) {
+          useAnalyticsStore.setState({
+            todayDate:     todayStr(),
+            todaySessions: 0,
+            todayXp:       0,
+          });
+        }
+      },
     },
   ),
 );

@@ -1,7 +1,10 @@
 
-import { Client }  from '@upstash/qstash';
-import { env }     from './env';
-import { logger }  from '../utils/logger';
+import { Client }              from '@upstash/qstash';
+import { env }                 from './env';
+import { logger }              from '../utils/logger';
+import { processAnalytics }    from '../workers/analyticsWorker';
+import { processStreak }       from '../workers/streakWorker';
+import { processAchievements } from '../workers/achievementWorker';
 
 /* === BACKUP: OLD BULLMQ — Queue instances silenced in Phase 5 ===============
    These imports were only needed to instantiate the four Queue objects below.
@@ -95,20 +98,37 @@ export async function dispatchSessionJobs(
   wpm:       number,
   accuracy:  number,
 ): Promise<void> {
-  if (!env.PUBLIC_API_URL) {
-    // During local development PUBLIC_API_URL may not be set.
-    // Log a warning and skip — the BullMQ workers (still running in Phase 1)
-    // will have already processed the job via the old path before this call.
-    logger.warn(
+  const roundedWpm      = Math.round(wpm);
+  const roundedAccuracy = Math.round(accuracy);
+
+  if (!env.PUBLIC_API_URL || !env.QSTASH_TOKEN) {
+    // Local dev fallback: run workers in-process asynchronously so analytics,
+    // weak keys, streaks, and achievements still work without QStash!
+    logger.info(
       { sessionId, userId },
-      '[QStash] PUBLIC_API_URL not set — skipping QStash dispatch (local dev mode). ' +
-      'Set PUBLIC_API_URL in .env to enable.',
+      '[Workers] QStash not configured — executing post-session workers in-process',
     );
+    setImmediate(() => {
+      Promise.all([
+        processAnalytics(sessionId, userId),
+        processStreak(userId),
+      ])
+        .then(() => processAchievements(userId, roundedWpm, roundedAccuracy))
+        .catch((err) => {
+          logger.error({ err, sessionId, userId }, '[Workers] In-process worker execution failed');
+        });
+    });
     return;
   }
 
-  const webhookUrl = `${env.PUBLIC_API_URL}/api/webhooks/process-session`;
-  const payload: SessionWebhookPayload = { sessionId, userId, wpm, accuracy };
+  const baseUrl    = env.PUBLIC_API_URL.replace(/\/+$/, '');
+  const webhookUrl = `${baseUrl}/api/webhooks/process-session`;
+  const payload: SessionWebhookPayload = {
+    sessionId,
+    userId,
+    wpm: roundedWpm,
+    accuracy: roundedAccuracy,
+  };
 
   logger.info({ sessionId, userId, webhookUrl }, '[QStash] Dispatching session webhook');
 
@@ -117,8 +137,6 @@ export async function dispatchSessionJobs(
   await client.publishJSON({
     url:  webhookUrl,
     body: payload,
-    // Mirror the BullMQ retry policy: 3 attempts, exponential back-off.
-    // QStash default is 3 retries with its own back-off — explicit here for clarity.
     retries: 3,
   });
 

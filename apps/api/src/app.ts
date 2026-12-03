@@ -33,14 +33,16 @@ export function createApp(): Application {
     crossOriginResourcePolicy: { policy: 'cross-origin' },
   }));
 
+  const frontendOrigin = (process.env.FRONTEND_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
+  const allowedOrigins = env.NODE_ENV === 'production'
+    ? [frontendOrigin]
+    : Array.from(new Set(['http://localhost:3000', frontendOrigin]));
+
   app.use(cors({
-    origin: [
-      'http://localhost:3000',
-      process.env.FRONTEND_URL ?? 'http://localhost:3000',
-    ],
+    origin: allowedOrigins,
     credentials: true,
     allowedHeaders: ['Content-Type', 'Authorization'],
-    exposedHeaders: ['X-RateLimit-Remaining'],
+    exposedHeaders: ['RateLimit-Remaining', 'X-RateLimit-Remaining'],
   }));
 
   // IMPORTANT — verify callback fires BEFORE body parsing and gives us the
@@ -56,16 +58,16 @@ export function createApp(): Application {
 
   app.use(requestLogger);
 
-  app.use('/api', apiRateLimiter);
-
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString(), env: env.NODE_ENV });
   });
 
-  // Webhooks are mounted BEFORE the rate limiter — QStash is a trusted
-  // server-to-server caller; rate-limiting its retries would cause cascading
+  // Webhooks MUST be mounted BEFORE the rate limiter — QStash is a trusted
+  // server-to-server caller; rate-limiting its retries causes cascading
   // failures. Signature verification (inside the router) is the security gate.
   app.use('/api/webhooks', webhooksRouter);
+
+  app.use('/api', apiRateLimiter);
 
   app.use(passport.initialize());
 

@@ -16,15 +16,22 @@ export async function handleSubmitSession(
     // The frontend may send lessonId: "" for free-practice sessions.
     // An empty string passes the `optional()` check but FAILS `min(1)`.
     // We must strip the key entirely before Zod sees it.
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return next(createError('Request body must be a JSON object', 400, 'VALIDATION_ERROR'));
+    }
+
     const body = structuredClone(req.body) as Record<string, unknown>;
     const bodyConfig = body.config as Record<string, unknown> | undefined;
-    if (bodyConfig) {
+    if (bodyConfig && typeof bodyConfig === 'object') {
       const raw = bodyConfig.lessonId;
       if (raw === '' || raw === null || raw === undefined) {
-        delete bodyConfig.lessonId;  // absent key passes .optional() cleanly
+        delete bodyConfig.lessonId;
       } else if (typeof raw === 'string') {
-        bodyConfig.lessonId = raw.trim() || undefined; // trim whitespace-only slugs
+        bodyConfig.lessonId = raw.trim() || undefined;
         if (!bodyConfig.lessonId) delete bodyConfig.lessonId;
+      }
+      if (bodyConfig.chapterId === '' || bodyConfig.chapterId === null) {
+        delete bodyConfig.chapterId;
       }
     }
 
@@ -70,8 +77,10 @@ export async function handleGetSessions(
 ): Promise<void> {
   try {
     const userId = req.user!.sub;
-    const limit  = Math.min(Number(req.query.limit  ?? 20), 100);
-    const offset = Number(req.query.offset ?? 0);
+    const rawLimit  = Number(req.query.limit  ?? 20);
+    const rawOffset = Number(req.query.offset ?? 0);
+    const limit  = Number.isFinite(rawLimit)  ? Math.min(Math.max(Math.floor(rawLimit), 1), 100) : 20;
+    const offset = Number.isFinite(rawOffset) ? Math.max(Math.floor(rawOffset), 0) : 0;
 
     const sessions = await getUserSessions(userId, limit, offset);
     res.json({ success: true, data: sessions });

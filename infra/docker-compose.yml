@@ -21,14 +21,14 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-typingmaster}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      # Run migrations on first boot
-      - ./apps/api/migrations:/docker-entrypoint-initdb.d:ro
+      # Run migrations on first boot (relative to infra/)
+      - ../apps/api/migrations:/docker-entrypoint-initdb.d:ro
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     networks:
       - typing_net
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-typingmaster}" ]
+      test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-typingmaster} -d ${POSTGRES_DB:-typingmaster}" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -37,7 +37,7 @@ services:
     image: redis:7-alpine
     container_name: tm_redis
     restart: unless-stopped
-    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction
     volumes:
       - redis_data:/data
     ports:

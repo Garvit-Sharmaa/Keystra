@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useTypingStore, selectStatus, selectWords, selectLiveStats,
-         selectConfig } from '@/store/typingStore';
+         selectConfig, selectSessionKey } from '@/store/typingStore';
 import { useTypingEngine } from '@/hooks/useTypingEngine';
 import { useSessionSubmit } from '@/hooks/useSessionSubmit';
 import { useKeyboardBridge } from '@/hooks/useKeyboardBridge';
@@ -149,13 +149,14 @@ const LessonBreadcrumb = React.memo(function LessonBreadcrumb({
 });
 
 export default function TypingArena({ lessonId }: { lessonId?: string }) {
-  const isLesson  = Boolean(lessonId);
-  const status    = useTypingStore(selectStatus);
-  const words     = useTypingStore(selectWords);
-  const config    = useTypingStore(selectConfig);
-  const setConfig = useTypingStore((s) => s.setConfig);
+  const isLesson    = Boolean(lessonId);
+  const status      = useTypingStore(selectStatus);
+  const words       = useTypingStore(selectWords);
+  const sessionKey  = useTypingStore(selectSessionKey);
+  const config      = useTypingStore(selectConfig);
+  const setConfig   = useTypingStore((s) => s.setConfig);
   const initSession = useTypingStore((s) => s.initSession);
-  const tokens    = useUserStore(selectTokens);
+  const tokens      = useUserStore(selectTokens);
 
   // Tracks whether we are awaiting a lesson regeneration (Tab restart in lesson mode)
   const [isRegenerating, setIsRegenerating] = useState(false);
@@ -169,21 +170,14 @@ export default function TypingArena({ lessonId }: { lessonId?: string }) {
   } = useTypingEngine();
 
   const regenerateLesson = useCallback(async () => {
-    if (!lessonId || !tokens?.accessToken) {
-      console.warn('[Academy] regenerateLesson: no lessonId or token — falling back to startNewSession');
+    // Forge drills are client-generated (not backend lesson slugs) — restart locally
+    if (!lessonId || lessonId.startsWith('forge-') || !tokens?.accessToken) {
       startNewSession();
       return;
     }
     setIsRegenerating(true);
-    console.log('[Academy] Requesting filtered words for lesson:', lessonId);
     try {
       const payload = await lessonsApi.generate(lessonId, tokens.accessToken);
-      console.log('[Academy] Payload received:', {
-        lessonId:    payload.lessonId,
-        wordCount:   payload.wordCount,
-        allowedKeys: payload.config.allowedKeys,
-        sample:      payload.words.slice(0, 6),
-      });
       initSession(
         {
           mode:        'words',
@@ -191,20 +185,27 @@ export default function TypingArena({ lessonId }: { lessonId?: string }) {
           wordCount:   payload.wordCount,
           language:    'english',
           lessonId:    payload.lessonId,
-          allowedKeys: payload.config.allowedKeys, // → LiveKeyboard home-zone highlight
+          allowedKeys: payload.config.allowedKeys,
         },
         payload.words,
       );
-      console.log('[Academy] initSession called — store now has', payload.words.length, 'filtered words');
-      // startNewSession() will now find lessonId set → reuses liveWords (no pickWords)
-      startNewSession();
     } catch (err) {
       console.error('[Academy] regenerateLesson failed:', err);
-      startNewSession(); // fallback
+      startNewSession();
     } finally {
       setIsRegenerating(false);
     }
   }, [lessonId, tokens, initSession, startNewSession]);
+
+  // Recover lesson words if user refreshed /practice?lessonId=lesson-... directly
+  useEffect(() => {
+    if (!lessonId || lessonId.startsWith('forge-') || !tokens?.accessToken) return;
+    const liveConfig = useTypingStore.getState().config;
+    const liveWords  = useTypingStore.getState().words;
+    if (liveConfig.lessonId !== lessonId || liveWords.length === 0) {
+      void regenerateLesson();
+    }
+  }, [lessonId, tokens?.accessToken, regenerateLesson]);
 
   const handleRestart = useCallback(() => {
     if (isLesson) {
@@ -214,17 +215,23 @@ export default function TypingArena({ lessonId }: { lessonId?: string }) {
     }
   }, [isLesson, regenerateLesson, startNewSession]);
 
-  // Tab key = restart (global shortcut)
+  // Tab key = restart when focused on typing input or body (don't trap focus inside buttons/links)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Tab') {
-        e.preventDefault();
-        handleRestart();
-      }
+      if (e.key !== 'Tab') return;
+      const active = document.activeElement as HTMLElement | null;
+      const isInteractiveOutsideArena =
+        active &&
+        active !== inputRef.current &&
+        active !== document.body &&
+        ['BUTTON', 'A', 'SELECT', 'TEXTAREA', 'INPUT'].includes(active.tagName);
+      if (isInteractiveOutsideArena) return;
+      e.preventDefault();
+      handleRestart();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleRestart]);
+  }, [handleRestart, inputRef]);
 
   const handleModeChange = useCallback((mode: 'time' | 'words') => {
     setConfig({ mode, lessonId: undefined });
@@ -244,7 +251,7 @@ export default function TypingArena({ lessonId }: { lessonId?: string }) {
   return (
     <div
       id="typing-arena"
-      className="flex flex-col items-center gap-8 w-full max-w-3xl mx-auto px-4 py-8"
+      className="relative flex flex-col items-center gap-8 w-full max-w-3xl mx-auto px-4 py-8"
     >
       {/* Bug 2 — conditional header row */}
       {isLesson ? (
@@ -268,16 +275,20 @@ export default function TypingArena({ lessonId }: { lessonId?: string }) {
         <div className="flex flex-col items-center">
           <SessionTimer />
           <span className="stat-label">
-            {status === 'running' ? 'remaining' : 'time'}
+            {config.mode !== 'time'
+              ? 'words'
+              : status === 'running'
+                ? 'remaining'
+                : 'time'}
           </span>
         </div>
       </div>
 
-      {/* Typing area — position:relative for caret + results overlay */}
+      {/* Typing area — relative wrapper for caret positioning only */}
       <div className="relative w-full">
         {/* Word display + caret */}
         <WordDisplay
-          key={words.join('-').slice(0, 40)} // remount only on new session
+          key={sessionKey}
           words={words}
           charRefs={charRefs}
           wordRefs={wordRefs}
@@ -285,12 +296,12 @@ export default function TypingArena({ lessonId }: { lessonId?: string }) {
           wrapperRef={wrapperRef}
           onWrapperClick={handleWrapperClick}
         />
-
-        {/* Results overlay */}
-        {status === 'finished' && (
-          <ResultsPanel onRestart={handleRestart} />
-        )}
       </div>
+
+      {/* Results overlay — covers the full arena */}
+      {status === 'finished' && (
+        <ResultsPanel onRestart={handleRestart} />
+      )}
 
       {/* Hidden input */}
       <InputCapture
@@ -299,11 +310,11 @@ export default function TypingArena({ lessonId }: { lessonId?: string }) {
         disabled={status === 'finished'}
       />
 
-      {/* Visual Live Keyboard: illuminates allowed keys in lesson mode and observes active key presses */}
+      {/* Visual Live Keyboard: keeps arena height stable so ResultsPanel overlay never clips */}
       <div
-        className={`w-full transition-all duration-300 ${
+        className={`w-full transition-opacity duration-300 ${
           status === 'finished'
-            ? 'opacity-0 pointer-events-none h-0 overflow-hidden'
+            ? 'opacity-0 pointer-events-none select-none'
             : 'opacity-100'
         }`}
       >

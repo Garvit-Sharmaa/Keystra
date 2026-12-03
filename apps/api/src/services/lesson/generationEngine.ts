@@ -195,9 +195,9 @@ export function generateSessionText(
         continue;
       }
 
-      candidate = drawn;
-      lastHand  = hand;
+      candidate     = drawn;
       sameHandCount = (hand !== 'N' && hand === lastHand) ? sameHandCount + 1 : 1;
+      lastHand      = hand;
       break;
     }
 

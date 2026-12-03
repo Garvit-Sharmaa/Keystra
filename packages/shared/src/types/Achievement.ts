@@ -10,6 +10,7 @@ export interface Achievement {
 
 export type AchievementConditionType =
   | 'wpm_milestone'
+  | 'accuracy_milestone'
   | 'accuracy_streak'
   | 'sessions_count'
   | 'streak_days'

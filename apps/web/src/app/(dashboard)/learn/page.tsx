@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState, Suspense } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, Suspense } from 'react';
 import { useRouter, useSearchParams }    from 'next/navigation';
 import { motion }       from 'framer-motion';
 import { GraduationCap, RefreshCw } from 'lucide-react';
@@ -58,7 +58,7 @@ function GlobalProgressBar({
         <motion.div
           className="h-full bg-gradient-to-r from-violet to-correct rounded-full"
           initial={{ width: 0 }}
-          animate={{ width: `${Math.max(2, pct)}%` }}
+          animate={{ width: `${completed === 0 ? 0 : Math.max(2, pct)}%` }}
           transition={{ duration: 0.8, ease: 'easeOut', delay: 0.4 }}
         />
       </div>
@@ -96,7 +96,7 @@ function LearnContent() {
   // Chapter progress is now marked by useAcademyProgress() inside /practice,
   // which is the page actually mounted when the session finishes.
 
-  const curriculum = buildCurriculum(completedIds);
+  const curriculum = useMemo(() => buildCurriculum(completedIds), [completedIds]);
 
   const fetchProgress = useCallback(async () => {
     if (!isHydrated) return;
@@ -143,23 +143,13 @@ function LearnContent() {
   }, [user?.id]);
 
 
-  const handleChapterStart = useCallback((chapter: Chapter, lesson: Lesson) => {
-    if (chapter.type === 'test') {
-      // Open difficulty selector modal
-      setPendingChapter(chapter);
-      setPendingLesson(lesson);
-    } else {
-      // Direct launch
-      void launchChapter(chapter, lesson, 'easy');
-    }
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  async function launchChapter(
+  const launchChapter = useCallback(async (
     chapter:    Chapter,
     _lesson:    Lesson,
     difficulty: Difficulty,
-  ) {
-    if (!tokens?.accessToken) {
+  ) => {
+    const accessToken = useUserStore.getState().tokens?.accessToken;
+    if (!accessToken) {
       router.push('/login');
       return;
     }
@@ -168,11 +158,8 @@ function LearnContent() {
     setIsLaunching(true);
     setSessionError('');
 
-    // chapterId and difficulty are now passed as URL params to /practice
-    // and evaluated by useAcademyProgress() hook — no local refs needed.
-
     try {
-      const payload = await lessonsApi.generate(chapter.lessonConfigId, tokens.accessToken);
+      const payload = await lessonsApi.generate(chapter.lessonConfigId, accessToken);
 
       initSession(
         {
@@ -187,18 +174,18 @@ function LearnContent() {
       );
 
       // Compute nextRoute
-      const allChapters = curriculum.flatMap(l => l.chapters);
-      const currentIndex = allChapters.findIndex(ch => ch.id === chapter.id);
-      const nextChapter = currentIndex !== -1 && currentIndex + 1 < allChapters.length 
-        ? allChapters[currentIndex + 1] 
+      const allChapters  = curriculum.flatMap((l) => l.chapters);
+      const currentIndex = allChapters.findIndex((ch) => ch.id === chapter.id);
+      const nextChapter  = currentIndex !== -1 && currentIndex + 1 < allChapters.length
+        ? allChapters[currentIndex + 1]
         : null;
-      
-      const nextRoute = nextChapter 
+
+      const nextRoute = nextChapter
         ? `/learn?autoLaunch=${nextChapter.id}`
         : `/learn`;
 
       const isTest = chapter.type === 'test';
-      const mod = DifficultyModifiers[difficulty];
+      const mod    = DifficultyModifiers[difficulty];
       const reqWpm = isTest ? Math.round((chapter.basePassingWpm ?? 0) * mod.wpmMultiplier) : 0;
       const reqAcc = isTest ? mod.accuracyReq : 0;
 
@@ -211,15 +198,22 @@ function LearnContent() {
         `&reqWpm=${reqWpm}` +
         `&reqAcc=${reqAcc}`,
       );
-
-
     } catch (err: any) {
       setSessionError(err.message ?? 'Failed to start chapter. Please try again.');
     } finally {
       setStartingId(null);
       setIsLaunching(false);
     }
-  }
+  }, [curriculum, initSession, router]);
+
+  const handleChapterStart = useCallback((chapter: Chapter, lesson: Lesson) => {
+    if (chapter.type === 'test') {
+      setPendingChapter(chapter);
+      setPendingLesson(lesson);
+    } else {
+      void launchChapter(chapter, lesson, 'easy');
+    }
+  }, [launchChapter]);
 
   const handleDifficultyConfirm = useCallback(async (difficulty: Difficulty) => {
     if (!pendingChapter || !pendingLesson) return;
@@ -228,7 +222,7 @@ function LearnContent() {
     setPendingChapter(null);
     setPendingLesson(null);
     await launchChapter(chapter, lesson, difficulty);
-  }, [pendingChapter, pendingLesson]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pendingChapter, pendingLesson, launchChapter]);
 
   const handleDifficultyCancel = useCallback(() => {
     setPendingChapter(null);

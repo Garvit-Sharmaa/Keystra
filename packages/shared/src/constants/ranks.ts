@@ -25,13 +25,14 @@ export function getRankForXp(xp: number): UserRank {
 
 export function getNextRank(current: UserRank): UserRank | null {
   const idx = RANK_ORDER.indexOf(current);
-  return idx < RANK_ORDER.length - 1 ? RANK_ORDER[idx + 1] : null;
+  if (idx < 0 || idx >= RANK_ORDER.length - 1) return null;
+  return RANK_ORDER[idx + 1];
 }
 
 export function xpToNextRank(xp: number, current: UserRank): number {
   const next = getNextRank(current);
   if (!next) return 0;
-  return RANK_THRESHOLDS[next] - xp;
+  return Math.max(0, RANK_THRESHOLDS[next] - xp);
 }
 
 export const RANK_COLORS: Record<UserRank, string> = {

@@ -63,10 +63,7 @@ export async function listCompletedChapters(
 }
 
 /**
- * Mark a chapter as complete (or upgrade the difficulty record).
- *
- * Idempotent: ON CONFLICT updates the row so a user who re-takes a
- * chapter at Professional difficulty gets credit for the harder run.
+ * Mark a chapter as complete (monotonic upgrade — never downgrades difficulty or best scores).
  */
 export async function markChapterComplete(
   input: MarkChapterInput,
@@ -77,9 +74,14 @@ export async function markChapterComplete(
      VALUES ($1, $2, $3, $4, $5, NOW())
      ON CONFLICT (user_id, chapter_id)
      DO UPDATE SET
-       difficulty        = EXCLUDED.difficulty,
-       wpm_achieved      = EXCLUDED.wpm_achieved,
-       accuracy_achieved = EXCLUDED.accuracy_achieved,
+       difficulty = CASE
+         WHEN (CASE EXCLUDED.difficulty WHEN 'professional' THEN 3 WHEN 'intermediate' THEN 2 ELSE 1 END)
+            > (CASE chapter_progress.difficulty WHEN 'professional' THEN 3 WHEN 'intermediate' THEN 2 ELSE 1 END)
+         THEN EXCLUDED.difficulty
+         ELSE chapter_progress.difficulty
+       END,
+       wpm_achieved      = GREATEST(chapter_progress.wpm_achieved, EXCLUDED.wpm_achieved),
+       accuracy_achieved = GREATEST(chapter_progress.accuracy_achieved, EXCLUDED.accuracy_achieved),
        completed_at      = NOW()`,
     [
       input.userId,

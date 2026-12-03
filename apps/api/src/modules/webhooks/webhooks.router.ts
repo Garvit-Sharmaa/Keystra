@@ -59,107 +59,100 @@ function getReceiver(): Receiver | null {
   return _receiver;
 }
 
-// Matches SessionWebhookPayload in bullmq.ts (the producer contract).
 const SessionWebhookSchema = z.object({
   sessionId: z.string().uuid(),
   userId:    z.string().uuid(),
-  wpm:       z.number().int().min(0),
-  accuracy:  z.number().int().min(0).max(100),
+  wpm:       z.number().min(0).max(400),
+  accuracy:  z.number().min(0).max(100),
 });
 
-/**
- * QStash delivers here after dispatchSessionJobs() publishes a session event.
- *
- * Steps:
- *   1. Verify QStash HMAC signature against raw request body
- *   2. Validate JSON payload shape with Zod
- *   3. Fan-out to all three worker pure functions concurrently
- *   4. Return 200 (success) or 500 (retry signal) accordingly
- */
 router.post('/process-session', async (req: Request, res: Response): Promise<void> => {
-  const receiver  = getReceiver();
+  try {
+    const receiver = getReceiver();
 
-  if (receiver) {
-    const signature = req.headers['upstash-signature'];
-    const rawBody   = req.rawBody; // captured by express.json() verify in app.ts
-
-    if (!signature || typeof signature !== 'string') {
-      logger.warn('[Webhook] Request missing upstash-signature header — rejected');
-      res.status(401).json({ success: false, error: 'Missing signature' });
+    // Fail closed in production if QStash signing keys are not configured
+    if (!receiver && env.NODE_ENV === 'production') {
+      logger.error('[Webhook] QStash signing keys missing in production — refusing unauthenticated webhook');
+      res.status(500).json({ success: false, error: 'Webhook signature verification misconfigured' });
       return;
     }
 
-    if (!rawBody) {
-      // Should never happen if app.ts has the verify callback in place.
-      logger.error('[Webhook] rawBody is undefined — verify callback not wired in express.json()');
-      res.status(500).json({ success: false, error: 'Raw body unavailable' });
-      return;
-    }
+    if (receiver) {
+      const signature = req.headers['upstash-signature'];
+      const rawBody   = req.rawBody;
 
-    if (!env.PUBLIC_API_URL) {
-      logger.error('[Webhook] PUBLIC_API_URL not set — cannot construct canonical URL for signature check');
-      res.status(500).json({ success: false, error: 'Server misconfiguration' });
-      return;
-    }
-
-    try {
-      const isValid = await receiver.verify({
-        body:      rawBody.toString(),
-        signature,
-        // The canonical URL must exactly match what the producer published to.
-        // bullmq.ts sends to: `${PUBLIC_API_URL}/api/webhooks/process-session`
-        url: `${env.PUBLIC_API_URL}/api/webhooks/process-session`,
-      });
-
-      if (!isValid) {
-        logger.warn('[Webhook] Invalid QStash signature — rejected');
-        res.status(401).json({ success: false, error: 'Invalid signature' });
+      if (!signature || typeof signature !== 'string') {
+        logger.warn('[Webhook] Request missing upstash-signature header — rejected');
+        res.status(401).json({ success: false, error: 'Missing signature' });
         return;
       }
-    } catch (err) {
-      logger.warn({ err }, '[Webhook] Signature verification threw — rejected');
-      res.status(401).json({ success: false, error: 'Signature verification error' });
+
+      if (!rawBody) {
+        logger.error('[Webhook] rawBody is undefined — verify callback not wired in express.json()');
+        res.status(500).json({ success: false, error: 'Raw body unavailable' });
+        return;
+      }
+
+      if (!env.PUBLIC_API_URL) {
+        logger.error('[Webhook] PUBLIC_API_URL not set — cannot construct canonical URL for signature check');
+        res.status(500).json({ success: false, error: 'Server misconfiguration' });
+        return;
+      }
+
+      const baseUrl = env.PUBLIC_API_URL.replace(/\/+$/, '');
+      try {
+        const isValid = await receiver.verify({
+          body: rawBody.toString(),
+          signature,
+          url: `${baseUrl}/api/webhooks/process-session`,
+        });
+
+        if (!isValid) {
+          logger.warn('[Webhook] Invalid QStash signature — rejected');
+          res.status(401).json({ success: false, error: 'Invalid signature' });
+          return;
+        }
+      } catch (err) {
+        logger.warn({ err }, '[Webhook] Signature verification threw — rejected');
+        res.status(401).json({ success: false, error: 'Signature verification error' });
+        return;
+      }
+
+      logger.info('[Webhook] Signature verified ✓');
+    }
+
+    const parsed = SessionWebhookSchema.safeParse(req.body);
+
+    if (!parsed.success) {
+      logger.warn({ issues: parsed.error.issues }, '[Webhook] Invalid payload schema — not retrying');
+      res.status(400).json({
+        success: false,
+        error:   'Invalid payload',
+        details: parsed.error.issues.map((i) => i.message),
+      });
       return;
     }
 
-    logger.info('[Webhook] Signature verified ✓');
-  }
+    const { sessionId, userId } = parsed.data;
+    const wpm      = Math.round(parsed.data.wpm);
+    const accuracy = Math.round(parsed.data.accuracy);
 
-  const parsed = SessionWebhookSchema.safeParse(req.body);
+    logger.info({ sessionId, userId, wpm, accuracy }, '[Webhook] Processing session event');
 
-  if (!parsed.success) {
-    // Return 400 — Zod failure means malformed data from QStash.
-    // QStash does NOT retry 4xx responses, preventing infinite retry loops.
-    logger.warn({ issues: parsed.error.issues }, '[Webhook] Invalid payload schema — not retrying');
-    res.status(400).json({
-      success: false,
-      error:   'Invalid payload',
-      details: parsed.error.issues.map((i) => i.message),
-    });
-    return;
-  }
-
-  const { sessionId, userId, wpm, accuracy } = parsed.data;
-
-  logger.info({ sessionId, userId, wpm, accuracy }, '[Webhook] Processing session event');
-
-  // Workers are independent — run them in parallel for lowest latency.
-  // A single worker failure throws, which falls through to the 500 handler.
-  // QStash will then retry the full payload; all three workers are idempotent
-  // so double-execution is safe.
-  try {
+    // Run analytics and streak FIRST so processAchievements reads up-to-date totals & streak_days
     await Promise.all([
-      processAnalytics  (sessionId, userId),
-      processAchievements(userId, wpm, accuracy),
-      processStreak     (userId),
+      processAnalytics(sessionId, userId),
+      processStreak(userId),
     ]);
+    await processAchievements(userId, wpm, accuracy);
 
     logger.info({ sessionId, userId }, '[Webhook] All workers completed ✓');
     res.status(200).json({ success: true });
   } catch (err) {
-    // 500 → QStash retries (up to the `retries: 3` set by the producer).
-    logger.error({ err, sessionId, userId }, '[Webhook] Worker fan-out failed — QStash will retry');
-    res.status(500).json({ success: false, error: 'Processing failed — will retry' });
+    logger.error({ err }, '[Webhook] Worker execution failed — QStash will retry');
+    if (!res.headersSent) {
+      res.status(500).json({ success: false, error: 'Processing failed — will retry' });
+    }
   }
 });
 

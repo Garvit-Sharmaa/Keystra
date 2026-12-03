@@ -14,25 +14,37 @@
 /* LIGHT MODE — default (no class required) */
 :root {
   --surface-0: #F4F6F9;
+  --surface-0-rgb: 244 246 249;
   /* Classic light gray background */
   --surface-1: #FFFFFF;
+  --surface-1-rgb: 255 255 255;
   /* Pure white content area */
   --surface-2: #E2E8F0;
+  --surface-2-rgb: 226 232 240;
   /* Borders */
   --surface-3: #CBD5E1;
+  --surface-3-rgb: 203 213 225;
   /* Stronger borders/hover */
+  --surface-4: #94A3B8;
+  --surface-4-rgb: 148 163 184;
   --violet: #0066CC;
+  --violet-rgb: 0 102 204;
   /* Classic Windows Blue */
   --violet-light: #3399FF;
+  --violet-light-rgb: 51 153 255;
   /* Brighter blue */
   --violet-dim: rgba(0, 102, 204, 0.10);
   --correct: #1E293B;
+  --correct-rgb: 30 41 59;
   /* Very dark slate text */
   --incorrect: #DC2626;
+  --incorrect-rgb: 220 38 38;
   /* Standard error red */
   --untyped: #94A3B8;
+  --untyped-rgb: 148 163 184;
   /* Muted text */
   --caret-color: #0066CC;
+  --caret-color-rgb: 0 102 204;
   --caret-w: 2px;
   --caret-h: 1.4em;
 }
@@ -40,17 +52,29 @@
 /* DARK MODE — active when html.dark (set by next-themes) */
 html.dark {
   --surface-0: #0F172A;
+  --surface-0-rgb: 15 23 42;
   --surface-1: #1E293B;
+  --surface-1-rgb: 30 41 59;
   --surface-2: #334155;
+  --surface-2-rgb: 51 65 85;
   --surface-3: #475569;
+  --surface-3-rgb: 71 85 105;
+  --surface-4: #64748B;
+  --surface-4-rgb: 100 116 139;
   --violet: #3399FF;
+  --violet-rgb: 51 153 255;
   /* Pop more in dark mode */
   --violet-light: #60A5FA;
+  --violet-light-rgb: 96 165 250;
   --violet-dim: rgba(51, 153, 255, 0.15);
   --correct: #F8FAFC;
+  --correct-rgb: 248 250 252;
   --incorrect: #F87171;
+  --incorrect-rgb: 248 113 113;
   --untyped: #64748B;
+  --untyped-rgb: 100 116 139;
   --caret-color: #3399FF;
+  --caret-color-rgb: 51 153 255;
 }
 
 /* Base Reset */
@@ -129,6 +153,13 @@ html {
   border: 1px solid var(--surface-2);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
   border-radius: 6px;
+}
+
+.glass {
+  background-color: rgb(var(--surface-1-rgb) / 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgb(var(--surface-3-rgb) / 0.6);
 }
 
 /* Typing Arena: Character State Classes */

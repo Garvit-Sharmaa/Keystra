@@ -40,13 +40,23 @@ CREATE OR REPLACE FUNCTION upsert_weak_key(
 DECLARE
   v_alpha CONSTANT NUMERIC := 0.2; -- EWMA smoothing factor
 BEGIN
-  INSERT INTO weak_keys (user_id, key_char, error_count, total_count, avg_latency_ms)
-  VALUES (p_user_id, p_key_char, p_new_errors, p_new_total, p_new_latency)
+  INSERT INTO weak_keys (user_id, key_char, error_count, total_count, error_rate, avg_latency_ms)
+  VALUES (
+    p_user_id,
+    p_key_char,
+    p_new_errors,
+    p_new_total,
+    COALESCE(p_new_errors::NUMERIC / NULLIF(p_new_total, 0), 0),
+    p_new_latency
+  )
   ON CONFLICT (user_id, key_char) DO UPDATE SET
     error_count    = weak_keys.error_count + p_new_errors,
     total_count    = weak_keys.total_count + p_new_total,
-    error_rate     = (weak_keys.error_count + p_new_errors)::NUMERIC
-                   / NULLIF(weak_keys.total_count + p_new_total, 0),
+    error_rate     = COALESCE(
+                       (weak_keys.error_count + p_new_errors)::NUMERIC
+                       / NULLIF(weak_keys.total_count + p_new_total, 0),
+                       0
+                     ),
     -- EWMA for latency: new_avg = α × new + (1 − α) × old
     avg_latency_ms = v_alpha * p_new_latency
                    + (1 - v_alpha) * weak_keys.avg_latency_ms,

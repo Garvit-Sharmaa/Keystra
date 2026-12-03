@@ -26,7 +26,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import TypingArena from '@/components/typing/TypingArena';
 import ForgePanel from '@/components/typing/ForgePanel';
-import { useTypingStore, selectStatus } from '@/store/typingStore';
+import { useTypingStore, selectStatus, selectSubmitState } from '@/store/typingStore';
 import { useUserStore, selectTokens } from '@/store/userStore';
 import { useAnalyticsStore } from '@/store/analyticsStore';
 import { useAcademyProgress } from '@/hooks/useAcademyProgress';
@@ -80,14 +80,17 @@ function buildDrillWords(
   // For burst/speed drills, include common adjacent keys
   if (drillType !== 'precision') {
     const adjacent: Record<string, string[]> = {
+      q: ['w', 'a'], w: ['q', 'e', 's'], e: ['w', 'r', 'd'], r: ['e', 't', 'f'],
+      t: ['r', 'y', 'g'], y: ['t', 'u', 'h'], u: ['y', 'i', 'j'], i: ['u', 'o', 'k'],
+      o: ['i', 'p', 'l'], p: ['o', 'l'],
       a: ['s', 'q', 'z'], s: ['a', 'd', 'w', 'x'], d: ['s', 'f', 'e', 'c'],
       f: ['d', 'g', 'r', 'v'], g: ['f', 'h', 't', 'b'], h: ['g', 'j', 'y', 'n'],
       j: ['h', 'k', 'u', 'm'], k: ['j', 'l', 'i'], l: ['k', ';', 'o'],
-      e: ['w', 'r', 'd'], r: ['e', 't', 'f'], t: ['r', 'y', 'g'], y: ['t', 'u', 'h'],
-      u: ['y', 'i', 'j'], i: ['u', 'o', 'k'], o: ['i', 'p', 'l'],
+      z: ['a', 'x'], x: ['z', 's', 'c'], c: ['x', 'd', 'v'], v: ['c', 'f', 'b'],
+      b: ['v', 'g', 'n'], n: ['b', 'h', 'm'], m: ['n', 'j'],
     };
     for (const k of [...weakKeys]) {
-      adjacent[k]?.forEach((adj) => targetSet.add(adj));
+      adjacent[k.toLowerCase()]?.forEach((adj) => targetSet.add(adj));
     }
   }
 
@@ -122,7 +125,8 @@ function PracticeContent() {
   const lessonId = params.get('lessonId') ?? undefined;
 
   const tokens = useUserStore(selectTokens);
-  const status = useTypingStore(selectStatus);
+  const status      = useTypingStore(selectStatus);
+  const submitState = useTypingStore(selectSubmitState);
   const initSession = useTypingStore((s) => s.initSession);
 
   // Marks chapter complete when session finishes while /practice is mounted.
@@ -135,17 +139,23 @@ function PracticeContent() {
   const todayXp = useAnalyticsStore((s) => s.todayXp);
   const addTodaySession = useAnalyticsStore((s) => s.addTodaySession);
 
+  const lastCountedSessionRef = useRef<string | null>(null);
+  useEffect(() => {
+    // Record real server XP once submission succeeds; fall back to 0 XP for guest/flagged
+    if (submitState.status === 'success' && submitState.sessionId && lastCountedSessionRef.current !== submitState.sessionId) {
+      lastCountedSessionRef.current = submitState.sessionId;
+      addTodaySession(submitState.xpGained);
+    }
+  }, [submitState, addTodaySession]);
+
   const prevStatus = useRef(status);
   useEffect(() => {
-    if (prevStatus.current === 'running' && status === 'finished') {
-      const results = useTypingStore.getState().results;
-      const xpEarned = results
-        ? Math.round(results.wpm * 0.8 + results.accuracy * 0.5)
-        : 0;
-      addTodaySession(xpEarned);
+    // For guest users (no token), still increment local session count with 0 XP
+    if (prevStatus.current === 'running' && status === 'finished' && !tokens?.accessToken) {
+      addTodaySession(0);
     }
     prevStatus.current = status;
-  }, [status, addTodaySession]);
+  }, [status, tokens?.accessToken, addTodaySession]);
 
   const [isLaunching, setIsLaunching] = useState(false);
 
@@ -190,13 +200,13 @@ function PracticeContent() {
         xpToday={todayXp}
       />
 
-      <motion.main
+      <motion.div
         className="flex-1 flex items-center justify-center overflow-auto"
         layout
         transition={{ type: 'spring', stiffness: 280, damping: 28 }}
       >
         <TypingArena lessonId={lessonId} />
-      </motion.main>
+      </motion.div>
 
     </div>
   );

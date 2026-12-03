@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
   useKeyboardStore, selectLayout,
   selectHeatmapEnabled, selectShowFingerColors,
-  selectHoveredKeyId, selectHeatmapData, selectHeatmapMode,
+  selectHoveredKeyId, selectHeatmapData,
 } from '@/store/keyboardStore';
 import { Row } from './Row';
 import type { KeyboardLayout } from '@keystra/shared';
@@ -21,13 +21,14 @@ interface KeyboardProps {
 }
 
 export function Keyboard({ className, layout: layoutProp, controlsSlot }: KeyboardProps) {
-  const { setLayout, toggleHeatmap, toggleFingerColors } = useKeyboardStore();
-  const layout          = useKeyboardStore(selectLayout);
-  const heatmapEnabled  = useKeyboardStore(selectHeatmapEnabled);
-  const showFingerColors= useKeyboardStore(selectShowFingerColors);
-  const hoveredKeyId    = useKeyboardStore(selectHoveredKeyId);
-  const heatmapData     = useKeyboardStore(selectHeatmapData);
-  const heatmapMode     = useKeyboardStore(selectHeatmapMode);
+  const setLayout          = useKeyboardStore((s) => s.setLayout);
+  const toggleHeatmap      = useKeyboardStore((s) => s.toggleHeatmap);
+  const toggleFingerColors = useKeyboardStore((s) => s.toggleFingerColors);
+  const layout             = useKeyboardStore(selectLayout);
+  const heatmapEnabled     = useKeyboardStore(selectHeatmapEnabled);
+  const showFingerColors   = useKeyboardStore(selectShowFingerColors);
+  const hoveredKeyId       = useKeyboardStore(selectHoveredKeyId);
+  const heatmapData        = useKeyboardStore(selectHeatmapData);
 
   // Track raw mouse position relative to the wrapper div for tooltip placement
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -50,10 +51,17 @@ export function Keyboard({ className, layout: layoutProp, controlsSlot }: Keyboa
   useEffect(() => {
     if (layoutProp) { setLayout(layoutProp); return; }
     if (layout)     return;
+    let cancelled = false;
     fetch('/layouts/qwerty-ansi.json')
-      .then((r) => r.json())
-      .then((data: KeyboardLayout) => setLayout(data))
+      .then((r) => {
+        if (!r.ok) throw new Error(`Layout fetch failed (${r.status})`);
+        return r.json();
+      })
+      .then((data: KeyboardLayout) => {
+        if (!cancelled) setLayout(data);
+      })
       .catch(console.error);
+    return () => { cancelled = true; };
   }, [layoutProp, layout, setLayout]);
 
   if (!layout) {
@@ -116,8 +124,8 @@ export function Keyboard({ className, layout: layoutProp, controlsSlot }: Keyboa
         <div
           style={{
             position:      'absolute',
-            left:          Math.min(mousePos.x + 14, (wrapperRef.current?.offsetWidth ?? 999) - 160),
-            top:           mousePos.y - 10,
+            left:          Math.max(8, Math.min(mousePos.x + 14, (wrapperRef.current?.offsetWidth ?? 999) - 168)),
+            top:           Math.max(8, Math.min(mousePos.y - 10, (wrapperRef.current?.offsetHeight ?? 999) - 96)),
             pointerEvents: 'none',
             zIndex:        100,
           }}
@@ -128,24 +136,24 @@ export function Keyboard({ className, layout: layoutProp, controlsSlot }: Keyboa
             {hoveredDef?.display ?? hoveredKeyId}
           </div>
           {hoveredKd ? (
-            <div className="flex flex-col gap-0.5" style={{ color: '#6b7280' }}>
+            <div className="flex flex-col gap-0.5 text-muted">
               <span>
                 Error rate:{' '}
-                <span style={{ color: hoveredKd.errorRate > 0.1 ? '#f87171' : '#fbbf24' }}>
+                <span className={hoveredKd.errorRate > 0.1 ? 'text-incorrect' : 'text-amber-500'}>
                   {(hoveredKd.errorRate * 100).toFixed(1)}%
                 </span>
               </span>
               <span>
                 Avg latency:{' '}
-                <span style={{ color: '#a78bfa' }}>{Math.round(hoveredKd.avgLatencyMs)}ms</span>
+                <span className="text-violet-light">{Math.round(hoveredKd.avgLatencyMs)}ms</span>
               </span>
               <span>
                 Samples:{' '}
-                <span style={{ color: '#e2e8f0' }}>{hoveredKd.sampleCount}</span>
+                <span className="text-correct font-semibold">{hoveredKd.sampleCount}</span>
               </span>
             </div>
           ) : (
-            <div style={{ color: '#3d3d5c' }}>no data yet</div>
+            <div className="text-untyped">no data yet</div>
           )}
         </div>
       )}

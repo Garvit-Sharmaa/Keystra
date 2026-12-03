@@ -12,17 +12,19 @@ import type { ArchivalJobPayload } from '../config/bullmq';
  * already-archived rows from being touched again.
  */
 export async function processArchival(olderThanDays: number): Promise<void> {
+  const safeDays = Math.max(1, Math.floor(olderThanDays));
   const { rowCount } = await pool.query(
     `UPDATE typing_sessions
      SET    keystroke_payload = NULL,
             payload_archived  = true
      WHERE  payload_archived  = false
        AND  keystroke_payload IS NOT NULL
-       AND  completed_at < NOW() - INTERVAL '${olderThanDays} days'
+       AND  completed_at < NOW() - make_interval(days => $1)
      RETURNING id`,
+    [safeDays],
   );
 
-  logger.info({ archivedCount: rowCount, olderThanDays }, 'Archival complete');
+  logger.info({ archivedCount: rowCount, olderThanDays: safeDays }, 'Archival complete');
 }
 
 

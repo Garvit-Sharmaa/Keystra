@@ -14,6 +14,7 @@ export * from './schemas/session.schema';
 export * from './constants/ranks';
 export * from './constants/xp';
 export * from './constants/limits';
+export * from './constants/curriculum';
 
 // Engine
 export * from './engine/AdaptiveTextGenerator';

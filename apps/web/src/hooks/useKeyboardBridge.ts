@@ -31,12 +31,16 @@ export function dispatchTargetChangeEvent(detail: TargetChangeEventDetail) {
 
 
 export function useKeyboardBridge() {
-  const { pressKey, releaseKey, clearKeyError, setTargetKey,
-          resetKeyStates, setHeatmapData } = useKeyboardStore();
-  const keyLookup = useKeyboardStore((s) => s.keyLookup);
+  const pressKey       = useKeyboardStore((s) => s.pressKey);
+  const releaseKey     = useKeyboardStore((s) => s.releaseKey);
+  const clearKeyError  = useKeyboardStore((s) => s.clearKeyError);
+  const setTargetKey   = useKeyboardStore((s) => s.setTargetKey);
+  const resetKeyStates = useKeyboardStore((s) => s.resetKeyStates);
+  const setHeatmapData = useKeyboardStore((s) => s.setHeatmapData);
+  const keyLookup      = useKeyboardStore((s) => s.keyLookup);
 
-  // Release timer map — one per keyId to handle overlapping presses
   const releaseTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const errorTimers   = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
   useEffect(() => {
     const handleKeyPress = (e: Event) => {
@@ -48,21 +52,26 @@ export function useKeyboardBridge() {
 
       const keyId = keyDef.id;
 
-      // Cancel any pending release for this key
-      const existing = releaseTimers.current.get(keyId);
-      if (existing) clearTimeout(existing);
+      const existingRelease = releaseTimers.current.get(keyId);
+      if (existingRelease) clearTimeout(existingRelease);
 
-      // Apply visual press
+      if (!isCorrect) {
+        const existingError = errorTimers.current.get(keyId);
+        if (existingError) clearTimeout(existingError);
+      }
+
       pressKey(keyId, isCorrect);
 
-      // Schedule release after KEYBOARD_BRIDGE_RELEASE_DELAY_MS
       const timer = setTimeout(() => {
         releaseKey(keyId);
         releaseTimers.current.delete(keyId);
 
-        // Clear error state after the shake animation completes (~300ms)
         if (!isCorrect) {
-          setTimeout(() => clearKeyError(keyId), 320);
+          const errTimer = setTimeout(() => {
+            clearKeyError(keyId);
+            errorTimers.current.delete(keyId);
+          }, 320);
+          errorTimers.current.set(keyId, errTimer);
         }
       }, KEYBOARD_BRIDGE_RELEASE_DELAY_MS);
 
@@ -70,7 +79,15 @@ export function useKeyboardBridge() {
     };
 
     window.addEventListener(KEYPRESS_EVENT, handleKeyPress);
-    return () => window.removeEventListener(KEYPRESS_EVENT, handleKeyPress);
+    const relMap = releaseTimers.current;
+    const errMap = errorTimers.current;
+    return () => {
+      window.removeEventListener(KEYPRESS_EVENT, handleKeyPress);
+      relMap.forEach(clearTimeout);
+      relMap.clear();
+      errMap.forEach(clearTimeout);
+      errMap.clear();
+    };
   }, [keyLookup, pressKey, releaseKey, clearKeyError]);
 
   useEffect(() => {
@@ -78,8 +95,8 @@ export function useKeyboardBridge() {
       const { code } = (e as CustomEvent<TargetChangeEventDetail>).detail;
       if (!keyLookup) return;
       const keyDef = code === ' '
-        ? keyLookup['key-Space']         // space char → Space key
-        : keyLookup[code];               // code already is KeyboardEvent.code
+        ? keyLookup['key-Space']
+        : keyLookup[code];
       setTargetKey(keyDef?.id ?? null);
     };
 
@@ -92,9 +109,10 @@ export function useKeyboardBridge() {
       selectStatus,
       (status) => {
         if (status === 'idle' || status === 'countdown') {
-          // Clear all timers and reset visual state
           releaseTimers.current.forEach(clearTimeout);
           releaseTimers.current.clear();
+          errorTimers.current.forEach(clearTimeout);
+          errorTimers.current.clear();
           resetKeyStates();
         }
       },

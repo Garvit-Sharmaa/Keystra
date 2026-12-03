@@ -47,24 +47,19 @@ CREATE OR REPLACE FUNCTION update_user_statistics(
   p_duration_ms  INTEGER,
   p_xp_gained    INTEGER
 ) RETURNS VOID LANGUAGE plpgsql AS $$
-DECLARE
-  v_n INTEGER;
 BEGIN
   -- Upsert row if first session
   INSERT INTO user_statistics (user_id) VALUES (p_user_id)
   ON CONFLICT (user_id) DO NOTHING;
 
-  -- Fetch current session count BEFORE incrementing
-  SELECT total_sessions INTO v_n FROM user_statistics WHERE user_id = p_user_id;
-
+  -- Atomic row-locked incremental update (eliminates unlocked SELECT race)
   UPDATE user_statistics SET
+    avg_wpm          = (avg_wpm     * total_sessions + p_wpm)         / (total_sessions + 1),
+    avg_raw_wpm      = (avg_raw_wpm * total_sessions + p_raw_wpm)     / (total_sessions + 1),
+    avg_accuracy     = (avg_accuracy * total_sessions + p_accuracy)   / (total_sessions + 1),
+    avg_consistency  = (avg_consistency * total_sessions + p_consistency) / (total_sessions + 1),
     total_sessions   = total_sessions + 1,
     total_time_ms    = total_time_ms  + p_duration_ms,
-    -- Incremental mean: new_avg = (old_avg × n + new_val) / (n + 1)
-    avg_wpm          = (avg_wpm     * v_n + p_wpm)         / (v_n + 1),
-    avg_raw_wpm      = (avg_raw_wpm * v_n + p_raw_wpm)     / (v_n + 1),
-    avg_accuracy     = (avg_accuracy * v_n + p_accuracy)   / (v_n + 1),
-    avg_consistency  = (avg_consistency * v_n + p_consistency) / (v_n + 1),
     best_wpm         = GREATEST(best_wpm, p_wpm),
     xp               = xp + p_xp_gained,
     last_activity_at = NOW()

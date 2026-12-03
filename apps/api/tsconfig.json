@@ -3,16 +3,14 @@
     "target":           "ES2022",
     "module":           "CommonJS",
     "moduleResolution": "node",
+    "rootDir":          "./src",
     "outDir":           "./dist",
     "strict":           true,
     "esModuleInterop":  true,
     "skipLibCheck":     true,
     "resolveJsonModule":true,
-    "declaration":      true,
-    "paths": {
-      "@keystra/shared": ["../../packages/shared/src/index.ts"]
-    }
+    "declaration":      false
   },
-  "include": ["src/**/*", "../../packages/shared/src/**/*"],
+  "include": ["src/**/*"],
   "exclude": ["node_modules", "dist"]
 }

@@ -1,9 +1,10 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "globalEnv": ["NODE_ENV", "DATABASE_URL", "REDIS_URL"],
+  "globalEnv": ["NODE_ENV"],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
+      "env": ["NEXT_PUBLIC_API_URL", "NEXT_PUBLIC_APP_URL"],
       "outputs": [".next/**", "!.next/cache/**", "dist/**"]
     },
     "dev": {
@@ -11,6 +12,9 @@
       "persistent": true
     },
     "lint": { "outputs": [] },
-    "type-check": { "outputs": [] }
+    "type-check": {
+      "dependsOn": ["^build"],
+      "outputs": []
+    }
   }
 }

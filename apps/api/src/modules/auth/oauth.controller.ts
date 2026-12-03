@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 import type { AuthTokens } from '@keystra/shared';
 
-const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:3000';
+const FRONTEND_URL = (process.env.FRONTEND_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
 
 export function handleOAuthCallback(req: Request, res: Response) {
   const userTokens = req.user as (AuthTokens & { userId: string }) | undefined;

@@ -53,7 +53,6 @@ export const useUserStore = create<UserState>()(
         // treated as a valid session on page load.
         if (state?.user && !state.user.id) {
           state.logout();
-          return;
         }
         state?.setHydrated(true);
       },

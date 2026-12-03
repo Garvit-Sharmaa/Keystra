@@ -19,40 +19,81 @@ interface KeyStat {
  *
  * Called directly by the QStash God Handler. Fully idempotent — safe to retry.
  */
+let hasProcessedColumnCache: boolean | null = null;
+
+async function hasAnalyticsProcessedColumn(): Promise<boolean> {
+  if (hasProcessedColumnCache !== null) return hasProcessedColumnCache;
+  try {
+    const { rows } = await pool.query<{ exists: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public'
+            AND table_name   = 'typing_sessions'
+            AND column_name  = 'analytics_processed'
+       ) AS exists`,
+    );
+    hasProcessedColumnCache = Boolean(rows[0]?.exists);
+  } catch {
+    hasProcessedColumnCache = false;
+  }
+  return hasProcessedColumnCache;
+}
+
 export async function processAnalytics(
   sessionId: string,
   userId:    string,
 ): Promise<void> {
-  const { rows } = await pool.query(
-    `SELECT wpm, raw_wpm, accuracy, consistency, duration_ms,
-            keystroke_payload
-     FROM typing_sessions
-     WHERE id = $1 AND user_id = $2`,
-    [sessionId, userId],
-  );
-
-  if (!rows.length) {
-    logger.warn({ sessionId }, 'analyticsWorker: session not found');
-    return;
-  }
-
-  const session = rows[0];
-  const keystrokes: CompactKeystroke[] = session.keystroke_payload ?? [];
-
-  const keyStats = new Map<string, KeyStat>();
-  for (const ks of keystrokes) {
-    const key = ks.e; // always track expected key (what was SUPPOSED to be typed)
-    const existing = keyStats.get(key) ?? { errors: 0, total: 0, totalLatencyMs: 0 };
-    keyStats.set(key, {
-      errors: existing.errors + (ks.c === 0 ? 1 : 0),
-      total: existing.total + 1,
-      totalLatencyMs: existing.totalLatencyMs + (ks.l ?? 0),
-    });
-  }
+  const supportsIdempotencyCol = await hasAnalyticsProcessedColumn();
 
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+
+    let session: any;
+    if (supportsIdempotencyCol) {
+      // Atomic idempotency claim: only one delivery can ever process this session
+      const { rows } = await client.query(
+        `UPDATE typing_sessions
+            SET analytics_processed = true
+          WHERE id = $1 AND user_id = $2 AND analytics_processed = false
+      RETURNING wpm, raw_wpm, accuracy, consistency, duration_ms, keystroke_payload`,
+        [sessionId, userId],
+      );
+      if (!rows.length) {
+        await client.query('ROLLBACK');
+        logger.info({ sessionId }, 'analyticsWorker: session not found or already processed');
+        return;
+      }
+      session = rows[0];
+    } else {
+      const { rows } = await client.query(
+        `SELECT wpm, raw_wpm, accuracy, consistency, duration_ms, keystroke_payload
+           FROM typing_sessions
+          WHERE id = $1 AND user_id = $2`,
+        [sessionId, userId],
+      );
+      if (!rows.length) {
+        await client.query('ROLLBACK');
+        logger.warn({ sessionId }, 'analyticsWorker: session not found');
+        return;
+      }
+      session = rows[0];
+    }
+
+    const keystrokes: CompactKeystroke[] = session.keystroke_payload ?? [];
+    const keyStats = new Map<string, KeyStat>();
+
+    for (const ks of keystrokes) {
+      // weak_keys.key_char is CHAR(1) — skip multi-char/empty expected keys safely
+      const key = ks.e;
+      if (typeof key !== 'string' || key.length !== 1) continue;
+      const existing = keyStats.get(key) ?? { errors: 0, total: 0, totalLatencyMs: 0 };
+      keyStats.set(key, {
+        errors:         existing.errors + (ks.c === 0 ? 1 : 0),
+        total:          existing.total + 1,
+        totalLatencyMs: existing.totalLatencyMs + (ks.l ?? 0),
+      });
+    }
 
     for (const [keyChar, stat] of keyStats) {
       const avgLatency = stat.total > 0 ? stat.totalLatencyMs / stat.total : 0;
@@ -72,7 +113,7 @@ export async function processAnalytics(
         session.accuracy,
         session.consistency,
         session.duration_ms,
-        0, // xpGained
+        0,
       ],
     );
 

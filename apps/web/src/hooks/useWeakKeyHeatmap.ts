@@ -22,11 +22,15 @@ export interface UseWeakKeyHeatmapReturn {
 
 export function useWeakKeyHeatmap(
   initialDimension: HeatmapDimension = 'accuracy',
+  autoEnable = true,
 ): UseWeakKeyHeatmapReturn {
-  const tokens       = useUserStore(selectTokens);
-  const lastFetched  = useAnalyticsStore((s) => s.lastFetched);
-  const heatmapData  = useKeyboardStore(selectHeatmapData);
-  const { setHeatmapData, enableHeatmap, setHeatmapMode } = useKeyboardStore();
+  const tokens         = useUserStore(selectTokens);
+  const lastFetched    = useAnalyticsStore((s) => s.lastFetched);
+  const heatmapData    = useKeyboardStore(selectHeatmapData);
+  const setHeatmapData = useKeyboardStore((s) => s.setHeatmapData);
+  const enableHeatmap  = useKeyboardStore((s) => s.enableHeatmap);
+  const setHeatmapMode = useKeyboardStore((s) => s.setHeatmapMode);
+  const setHoveredKey  = useKeyboardStore((s) => s.setHoveredKey);
 
   const [isLoading,  setIsLoading]  = useState(false);
   const [error,      setError]      = useState('');
@@ -52,7 +56,6 @@ export function useWeakKeyHeatmap(
     analyticsApi.weakKeys(tokens.accessToken)
       .then((data) => {
         if (cancelled) return;
-        // Normalize API response into the store format
         setHeatmapData(
           data.map((k) => ({
             keyChar:      k.keyChar,
@@ -61,8 +64,9 @@ export function useWeakKeyHeatmap(
             sampleCount:  k.sampleCount,
           })),
         );
-        // Atomically enable heatmap with the current dimension
-        enableHeatmap(dimension);
+        if (autoEnable) {
+          enableHeatmap(dimension);
+        }
       })
       .catch((err: ApiError | Error) => {
         if (cancelled) return;
@@ -73,9 +77,17 @@ export function useWeakKeyHeatmap(
       });
 
     return () => { cancelled = true; };
-  // fetchKey in deps triggers forced refetch; lastFetched reacts to post-session invalidation
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tokens?.accessToken, fetchKey]);
+  }, [tokens?.accessToken, fetchKey, lastFetched, autoEnable]);
+
+  useEffect(() => {
+    return () => {
+      setHoveredKey(null);
+      if (autoEnable) {
+        useKeyboardStore.setState({ heatmapEnabled: false });
+      }
+    };
+  }, [autoEnable, setHoveredKey]);
 
   return { isLoading, error, hasData, dimension, setDimension, refetch };
 }

@@ -210,6 +210,47 @@ export interface KeyboardVisualState {
 }
 
 
+const CHAR_TO_KEY_ID: Readonly<Record<string, string>> = {
+  ' ': 'key-Space',
+  '`': 'key-Backquote', '~': 'key-Backquote',
+  '0': 'key-Digit0', ')': 'key-Digit0',
+  '1': 'key-Digit1', '!': 'key-Digit1',
+  '2': 'key-Digit2', '@': 'key-Digit2',
+  '3': 'key-Digit3', '#': 'key-Digit3',
+  '4': 'key-Digit4', '$': 'key-Digit4',
+  '5': 'key-Digit5', '%': 'key-Digit5',
+  '6': 'key-Digit6', '^': 'key-Digit6',
+  '7': 'key-Digit7', '&': 'key-Digit7',
+  '8': 'key-Digit8', '*': 'key-Digit8',
+  '9': 'key-Digit9', '(': 'key-Digit9',
+  '-': 'key-Minus', '_': 'key-Minus',
+  '=': 'key-Equal', '+': 'key-Equal',
+  '[': 'key-BracketLeft', '{': 'key-BracketLeft',
+  ']': 'key-BracketRight', '}': 'key-BracketRight',
+  '\\': 'key-Backslash', '|': 'key-Backslash',
+  ';': 'key-Semicolon', ':': 'key-Semicolon',
+  "'": 'key-Quote', '"': 'key-Quote',
+  ',': 'key-Comma', '<': 'key-Comma',
+  '.': 'key-Period', '>': 'key-Period',
+  '/': 'key-Slash', '?': 'key-Slash',
+};
+
+function resolveHeatmapKeyId(keyChar: string, keyLookup: KeyLookupMap | null): string | null {
+  if (!keyChar) return null;
+  const mapped = CHAR_TO_KEY_ID[keyChar];
+  if (mapped) {
+    return keyLookup ? (keyLookup[mapped]?.id ?? mapped) : mapped;
+  }
+  if (/^[a-zA-Z]$/.test(keyChar)) {
+    const id = `key-Key${keyChar.toUpperCase()}`;
+    return keyLookup ? (keyLookup[id]?.id ?? id) : id;
+  }
+  const direct = `key-${keyChar}`;
+  if (keyLookup?.[direct]) return keyLookup[direct].id;
+  if (keyLookup?.[keyChar]) return keyLookup[keyChar].id;
+  return null;
+}
+
 const IDLE_KEY_STATE: KeyVisualState = {
   priority:  'idle',
   pressedAt: null,
@@ -259,7 +300,7 @@ export const useKeyboardStore = create<KeyboardVisualState>()(
     },
 
     setTargetKey: (newTargetKeyId) => {
-      const { targetKeyId: prevTargetKeyId, keyStates } = get();
+      const { targetKeyId: prevTargetKeyId } = get();
 
       set((s) => {
         const updated = { ...s.keyStates };
@@ -348,17 +389,27 @@ export const useKeyboardStore = create<KeyboardVisualState>()(
 
     setHeatmapData: (data) => {
       const { keyLookup } = get();
-      if (!keyLookup) return;
 
       const heatmapData: Record<string, HeatmapKeyData> = {};
       for (const entry of data) {
-        // keyChar from API is a raw character e.g. "a" — look up by code fallback
-        const keyDef =
-          keyLookup[`key-Key${entry.keyChar.toUpperCase()}`] ??  // "key-KeyA"
-          keyLookup[`key-${entry.keyChar}`];                      // direct id match
+        const keyId = resolveHeatmapKeyId(entry.keyChar, keyLookup);
+        if (!keyId) continue;
 
-        if (keyDef) {
-          heatmapData[keyDef.id] = {
+        const existing = heatmapData[keyId];
+        if (existing) {
+          // Merge shifted/unshifted variants sharing the same physical key
+          const totalSamples = existing.sampleCount + entry.sampleCount;
+          if (totalSamples > 0) {
+            heatmapData[keyId] = {
+              errorRate:
+                (existing.errorRate * existing.sampleCount + entry.errorRate * entry.sampleCount) / totalSamples,
+              avgLatencyMs:
+                (existing.avgLatencyMs * existing.sampleCount + entry.avgLatencyMs * entry.sampleCount) / totalSamples,
+              sampleCount: totalSamples,
+            };
+          }
+        } else {
+          heatmapData[keyId] = {
             errorRate:    entry.errorRate,
             avgLatencyMs: entry.avgLatencyMs,
             sampleCount:  entry.sampleCount,

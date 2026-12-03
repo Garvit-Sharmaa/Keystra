@@ -125,11 +125,12 @@ export const Key = React.memo(function Key({ keyDef }: KeyProps) {
         scale: [1, 1.04, 1],
         transition: { duration: 1.6, repeat: Infinity, ease: 'easeInOut' },
       });
-    } else if (priority === 'idle') {
+    } else if (priority === 'idle' && errorAt === null) {
+      // Only stop animations when no error shake is still completing
       controls.stop();
       controls.set({ scale: 1, x: 0 });
     }
-  }, [priority, controls]);
+  }, [priority, errorAt, controls]);
 
   const kd = heatmapData[id];
 
@@ -170,16 +171,16 @@ export const Key = React.memo(function Key({ keyDef }: KeyProps) {
 
   if (heatmapEnabled && kd) {
     labelColor = getContrastColor(dynamicFill);
-  } else if (priority === 'incorrect') {
+  } else if (priority === 'incorrect' || priority === 'pressed') {
     labelColor = '#FFFFFF';
+  } else if (priority === 'target') {
+    labelClassName = 'fill-violet';
   } else if (heatmapEnabled) {
     labelColor = 'var(--untyped)';
-  } else if (priority === 'idle') {
-    labelClassName = isModifier 
-      ? "fill-untyped" 
-      : "fill-correct";
   } else {
-    labelColor = '#FFFFFF'; // target/pressed
+    labelClassName = isModifier
+      ? 'fill-untyped'
+      : 'fill-correct';
   }
 
   const fontSize = width > 80 ? 10 : width > 60 ? 11 : 12;
@@ -201,10 +202,7 @@ export const Key = React.memo(function Key({ keyDef }: KeyProps) {
       // Hover events: only active in heatmap mode (zero overhead during live typing)
       onMouseEnter={
         heatmapEnabled
-          ? () => {
-              console.log('[DEBUG] Hit Key:', id, 'display:', display);
-              setHoveredKey(id);
-            }
+          ? () => setHoveredKey(id)
           : undefined
       }
       onMouseLeave={heatmapEnabled ? () => setHoveredKey(null) : undefined}
@@ -218,12 +216,11 @@ export const Key = React.memo(function Key({ keyDef }: KeyProps) {
         <motion.rect
           x={-hw} y={-hh} width={width} height={height} rx={rx}
           className={
-            dynamicFill 
-              ? strokeClassName 
+            dynamicFill
+              ? strokeClassName
               : `fill-surface-1 drop-shadow-sm hover:fill-surface-2 ${strokeClassName}`
           }
-          animate={{ fill: dynamicFill || "" }}
-          transition={{ duration: isHeatmapStatic ? 0.35 : 0.09 }}
+          style={dynamicFill ? { fill: dynamicFill } : undefined}
           stroke={strokeColor}
           strokeWidth={strokeWidth}
         />
@@ -261,9 +258,7 @@ export const Key = React.memo(function Key({ keyDef }: KeyProps) {
                 : accuracyFill(kd.errorRate, kd.sampleCount)
             }
             opacity={0.9}
-            style={{ pointerEvents: 'none' }}
-            // Brighter bar to indicate the magnitude
-            filter="brightness(2)"
+            style={{ pointerEvents: 'none', filter: 'brightness(2)' }}
           />
         )}
 

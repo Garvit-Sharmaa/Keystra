@@ -2,40 +2,54 @@
 import { useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useUserStore } from '@/store/userStore';
+import { useAnalyticsStore } from '@/store/analyticsStore';
+import { useKeyboardStore } from '@/store/keyboardStore';
 import { authApi } from '@/lib/api';
+import {
+  setAccessTokenCookie,
+  clearAccessTokenCookie,
+  scheduleGlobalRefresh,
+} from '@/hooks/useAuth';
 
 export default function OAuthCallbackPage() {
-  const router = useRouter();
+  const router     = useRouter();
   const isHydrated = useUserStore((s) => s.isHydrated);
-  const setUser = useUserStore((s) => s.setUser);
-  
-  // Guard against strict mode double-firing
+  const setUser    = useUserStore((s) => s.setUser);
+
   const hasProcessed = useRef(false);
 
   useEffect(() => {
     if (!isHydrated || hasProcessed.current) return;
-    
-    // Hash is in the format #accessToken=...&refreshToken=...&expiresIn=...
-    const hash = window.location.hash.substring(1);
-    const params = new URLSearchParams(hash);
-    
-    const accessToken = params.get('accessToken');
-    const refreshToken = params.get('refreshToken');
-    const expiresIn = params.get('expiresIn');
 
-    if (!accessToken || !refreshToken || !expiresIn) {
+    const hash   = window.location.hash.substring(1);
+    const params = new URLSearchParams(hash);
+
+    // Strip tokens from browser URL/history immediately
+    if (window.location.hash) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+
+    const accessToken  = params.get('accessToken');
+    const refreshToken = params.get('refreshToken');
+    const expiresIn    = params.get('expiresIn');
+    const expiresNum   = expiresIn ? parseInt(expiresIn, 10) : NaN;
+
+    if (!accessToken || !refreshToken || !Number.isFinite(expiresNum)) {
+      clearAccessTokenCookie();
       router.replace('/login?error=InvalidOAuthTokens');
       return;
     }
-    
+
     hasProcessed.current = true;
-    
-    // Set the cookie for Next.js middleware (7 days to match refresh token)
-    const isSecure = typeof window !== 'undefined' && window.location.protocol === 'https:' ? '; Secure' : '';
-    document.cookie = `accessToken=${accessToken}; path=/; max-age=604800; SameSite=Lax${isSecure}`;
-    
-    // Fetch user profile
+
+    // Verify token via /me BEFORE setting cookie or persisting auth state
     authApi.me(accessToken).then((profile) => {
+      useAnalyticsStore.getState().invalidate();
+      useAnalyticsStore.getState().setWeakKeys([]);
+      useAnalyticsStore.setState({ todaySessions: 0, todayXp: 0 });
+      useKeyboardStore.setState({ heatmapData: {} });
+
+      setAccessTokenCookie(accessToken);
       setUser(
         {
           id: profile.sub,
@@ -49,15 +63,16 @@ export default function OAuthCallbackPage() {
         {
           accessToken,
           refreshToken,
-          expiresIn: parseInt(expiresIn, 10),
+          expiresIn: expiresNum,
         },
       );
+      scheduleGlobalRefresh(expiresNum, refreshToken);
       router.replace('/dashboard');
     }).catch((err) => {
       console.error('Failed to fetch OAuth user profile', err);
+      clearAccessTokenCookie();
       router.replace('/login?error=OAuthProfileFetchFailed');
     });
-
   }, [isHydrated, router, setUser]);
 
   return (

@@ -12,6 +12,18 @@
 --   once the data has been aggregated into weak_keys.
 -- ============================================================
 
+-- Lessons table stub (must exist BEFORE typing_sessions FK)
+CREATE TABLE IF NOT EXISTS lessons (
+  id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+  title       VARCHAR(255) NOT NULL,
+  slug        VARCHAR(100) UNIQUE NOT NULL,
+  content     TEXT        NOT NULL,
+  difficulty  VARCHAR(20) NOT NULL DEFAULT 'beginner',
+  language    VARCHAR(20) NOT NULL DEFAULT 'english',
+  focus_keys  VARCHAR(100),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS typing_sessions (
   id              UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id         UUID        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -56,15 +68,3 @@ CREATE INDEX IF NOT EXISTS idx_sessions_wpm
 CREATE INDEX IF NOT EXISTS idx_sessions_archive_eligible
   ON typing_sessions (completed_at)
   WHERE keystroke_payload IS NOT NULL AND payload_archived = false;
-
--- Lessons table stub (required for FK above)
-CREATE TABLE IF NOT EXISTS lessons (
-  id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-  title       VARCHAR(255) NOT NULL,
-  slug        VARCHAR(100) UNIQUE NOT NULL,
-  content     TEXT        NOT NULL,
-  difficulty  VARCHAR(20) NOT NULL DEFAULT 'beginner',
-  language    VARCHAR(20) NOT NULL DEFAULT 'english',
-  focus_keys  VARCHAR(100),
-  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);

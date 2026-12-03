@@ -58,11 +58,12 @@ function ProgressRing({
 const DIFF_COLORS = ['#34d399','#60a5fa','#fbbf24','#f87171','#a78bfa'];
 
 function DiffDots({ level }: { level: number }) {
+  const clamped = Math.min(5, Math.max(1, level));
   return (
     <div className="flex items-center gap-0.5">
       {Array.from({ length: 5 }).map((_, i) => (
         <span key={i} className="w-1.5 h-1.5 rounded-full"
-          style={{ backgroundColor: i < level ? DIFF_COLORS[level - 1] : 'var(--surface-3)' }} />
+          style={{ backgroundColor: i < clamped ? DIFF_COLORS[clamped - 1] : 'var(--surface-3)' }} />
       ))}
     </div>
   );
@@ -88,8 +89,8 @@ const LessonAccordion = memo(function LessonAccordion({
   const totalCount     = lesson.chapters.length;
   const isAllDone      = completedCount === totalCount;
 
-  // Max difficulty across chapters — used for diff dots
-  const maxDiff = lesson.number; // Lesson N = difficulty tier N (1–4)
+  // Scale lessons 1..9 cleanly onto 1..5 difficulty dots
+  const maxDiff = Math.min(5, Math.max(1, Math.ceil((lesson.number / 9) * 5)));
 
   // Card border state
   const borderClass = lesson.isLocked
@@ -115,6 +116,7 @@ const LessonAccordion = memo(function LessonAccordion({
       <button
         id={`lesson-header-${lesson.id}`}
         disabled={lesson.isLocked}
+        aria-expanded={isOpen}
         onClick={() => !lesson.isLocked && setIsOpen((o) => !o)}
         className={[
           'w-full flex items-center gap-4 px-5 py-4 text-left',

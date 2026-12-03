@@ -1,4 +1,5 @@
 import type { Config } from 'tailwindcss';
+import colors from 'tailwindcss/colors';
 
 const config: Config = {
   content: ['./src/**/*.{ts,tsx}'],
@@ -9,26 +10,32 @@ const config: Config = {
         mono:  ['JetBrains Mono', 'Fira Code', 'monospace'],
         sans:  ['Inter', 'system-ui', 'sans-serif'],
       },
+      opacity: {
+        8:  '0.08',
+        14: '0.14',
+      },
       colors: {
-        // Each token resolves to var(--surface-N), which switches value between
-        // the :root (light) and html.dark blocks when next-themes toggles the class.
+        // Space-separated RGB variables enable full Tailwind v3 opacity modifier support (/10, /20, etc.)
         surface: {
-          DEFAULT: 'var(--surface-0)',
-          1:       'var(--surface-1)',
-          2:       'var(--surface-2)',
-          3:       'var(--surface-3)',
+          DEFAULT: 'rgb(var(--surface-0-rgb) / <alpha-value>)',
+          0:       'rgb(var(--surface-0-rgb) / <alpha-value>)',
+          1:       'rgb(var(--surface-1-rgb) / <alpha-value>)',
+          2:       'rgb(var(--surface-2-rgb) / <alpha-value>)',
+          3:       'rgb(var(--surface-3-rgb) / <alpha-value>)',
+          4:       'rgb(var(--surface-4-rgb) / <alpha-value>)',
         },
-        // Brand (Now Teal based on new palette, but keeping the 'violet' token name to prevent massive refactoring)
+        // Brand tokens alongside Tailwind's built-in violet-50..950 scale
         violet: {
-          DEFAULT: 'var(--violet)',
-          light:   'var(--violet-light)',
+          ...colors.violet,
+          DEFAULT: 'rgb(var(--violet-rgb) / <alpha-value>)',
+          light:   'rgb(var(--violet-light-rgb) / <alpha-value>)',
           dim:     'var(--violet-dim)',
         },
         // Typing states — switch between light/dark text and error colours
-        correct:   'var(--correct)',
-        incorrect: 'var(--incorrect)',
-        untyped:   'var(--untyped)',
-        caret:     'var(--caret-color)',
+        correct:   'rgb(var(--correct-rgb) / <alpha-value>)',
+        incorrect: 'rgb(var(--incorrect-rgb) / <alpha-value>)',
+        untyped:   'rgb(var(--untyped-rgb) / <alpha-value>)',
+        caret:     'rgb(var(--caret-color-rgb) / <alpha-value>)',
         // Status (static — no theme difference needed)
         success:   '#34d399',
         warning:   '#fbbf24',
@@ -65,7 +72,9 @@ const config: Config = {
         },
       },
       boxShadow: {
-        'tactile':      '0 4px 12px rgba(0,0,0,0.2), inset 0 1px 0 rgba(255,255,255,0.05)',
+        'tactile':     '0 4px 12px rgba(0,0,0,0.2), inset 0 1px 0 rgba(255,255,255,0.05)',
+        'glass':       '0 8px 32px rgba(0,0,0,0.18)',
+        'purple-glow': '0 4px 20px rgba(0, 102, 204, 0.25)',
         // Premium card shadows
         'card':       '0 1px 3px rgba(0,0,0,0.15), 0 1px 2px rgba(0,0,0,0.1)',
         'card-hover': '0 4px 12px rgba(0,0,0,0.2), 0 2px 4px rgba(0,0,0,0.15)',

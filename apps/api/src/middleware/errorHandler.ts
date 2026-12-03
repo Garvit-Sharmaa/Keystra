@@ -24,8 +24,12 @@ export function errorHandler(
   err: AppError,
   req: Request,
   res: Response,
-  _next: NextFunction,
+  next: NextFunction,
 ): void {
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
   const statusCode = err.statusCode ?? 500;
   const isInternal = statusCode >= 500;
 

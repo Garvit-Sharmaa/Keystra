@@ -19,16 +19,18 @@ export async function apiFetch<T = unknown>(
 ): Promise<T> {
   const { token, headers: extraHeaders, ...rest } = options;
 
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...(extraHeaders as Record<string, string> ?? {}),
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  };
+  const headers = new Headers(extraHeaders);
+  if (!headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
 
   const response = await fetch(`${API_BASE}${path}`, {
     ...rest,
     headers,
-    credentials: 'include', // <── THIS ALLOWS PORT 3000 TO KEEP THE COOKIE
+    credentials: 'include',
   });
 
   // Parse body regardless — error responses also return JSON
@@ -38,8 +40,12 @@ export async function apiFetch<T = unknown>(
   }));
 
   if (!response.ok) {
-    if (response.status === 401) {
-      // Global 401 interceptor: broadcast event to force logout in useAuth
+    const isAuthEndpoint =
+      path.startsWith('/api/auth/login') ||
+      path.startsWith('/api/auth/register') ||
+      path.startsWith('/api/auth/refresh');
+
+    if (response.status === 401 && !isAuthEndpoint) {
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('auth:401'));
       }
