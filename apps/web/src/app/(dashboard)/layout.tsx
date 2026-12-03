@@ -11,6 +11,7 @@ import { ThemeToggle } from '@/components/ThemeToggle';
 const NAV_LINKS = [
   { href: '/practice',     label: 'arena',        icon: '⌨' },
   { href: '/learn',        label: 'academy',      icon: '🎓' },
+  { href: '/arcade',       label: 'arcade',       icon: '🕹' },
   { href: '/race',         label: 'race',         icon: '🏁' },
   { href: '/leaderboard',  label: 'ranks',        icon: '👑' },
   { href: '/achievements', label: 'badges',       icon: '🏆' },

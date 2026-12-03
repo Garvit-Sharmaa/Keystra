@@ -11,6 +11,7 @@ import analyticsRouter from './modules/analytics/analytics.router';
 import lessonsRouter  from './modules/lessons/lessons.router';
 import webhooksRouter from './modules/webhooks/webhooks.router';
 import raceRouter     from './modules/race/race.router';
+import arcadeRouter   from './modules/arcade/arcade.router';
 import passport from './modules/auth/passport';
 import { env } from './config/env';
 
@@ -77,6 +78,7 @@ export function createApp(): Application {
   app.use('/api/analytics', analyticsRouter);
   app.use('/api/lessons',   lessonsRouter);
   app.use('/api/race',      raceRouter);
+  app.use('/api/arcade',    arcadeRouter);
 
   app.use((_req, res) => {
     res.status(404).json({ success: false, error: { message: 'Route not found', code: 'NOT_FOUND' } });

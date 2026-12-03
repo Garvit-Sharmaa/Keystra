@@ -19,6 +19,7 @@ import { generateSessionPayload } from '../src/services/lesson/generationEngine'
 import { MASTER_DICTIONARY } from '../src/data/dictionary';
 import { createOAuthExchangeCode, consumeOAuthExchangeCode } from '../src/modules/auth/oauthCodeStore';
 import { createRaceRoom, joinRaceRoom, updateRaceProgress } from '../src/modules/race/race.service';
+import { calculateArcadeXp } from '../src/modules/arcade/arcade.service';
 
 // ── 1. Anti-Cheat Suite ──────────────────────────────────────────────────────
 
@@ -240,4 +241,18 @@ test('race.service: room lifecycle tracks players and finish order', () => {
   const bob = after1.players.find((p) => p.id === 'p2')!;
   assert.equal(bob.finished, true);
   assert.equal(bob.finishOrder, 1);
+});
+
+// ── 6. Arcade Scoring & XP Engine ────────────────────────────────────────────
+
+test('arcade.service: calculateArcadeXp rewards completion, scales with difficulty, and rejects low accuracy', () => {
+  assert.equal(
+    calculateArcadeXp({ difficulty: 'normal', score: 5000, stageReached: 3, completed: false, accuracy: 40 }),
+    0,
+  );
+  const easyClear = calculateArcadeXp({ difficulty: 'easy', score: 12000, stageReached: 5, completed: true, accuracy: 97 });
+  const insaneClear = calculateArcadeXp({ difficulty: 'insane', score: 12000, stageReached: 5, completed: true, accuracy: 97 });
+  assert.ok(easyClear > 0 && easyClear <= 350);
+  assert.ok(insaneClear > easyClear, `Expected insane XP (${insaneClear}) > easy XP (${easyClear})`);
+  assert.ok(insaneClear <= 350, 'XP should be capped at 350');
 });

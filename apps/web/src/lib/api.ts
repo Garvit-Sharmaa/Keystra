@@ -308,3 +308,86 @@ export const lessonsApi = {
       { method: 'POST', body: JSON.stringify(payload), token },
     ),
 };
+
+export type ArcadeGameId = 'terminal-breach' | 'cadence';
+
+export interface ArcadeRunPayload {
+  gameId:       ArcadeGameId;
+  difficulty:   string;
+  score:        number;
+  rank:         'S+' | 'S' | 'A' | 'B' | 'C';
+  stageReached: number;
+  completed:    boolean;
+  wpm:          number;
+  accuracy:     number;
+  maxCombo:     number;
+  metadata?:    Record<string, unknown>;
+}
+
+export interface ArcadeLeaderboardItem {
+  position:      number;
+  userId:        string;
+  username:      string;
+  score:         number;
+  rank:          string;
+  difficulty:    string;
+  stageReached:  number;
+  completed:     boolean;
+  wpm:           number;
+  accuracy:      number;
+  maxCombo:      number;
+  metadata:      Record<string, unknown>;
+  createdAt:     string;
+  isCurrentUser: boolean;
+}
+
+export interface ArcadeGameBest {
+  bestScore:    number;
+  highestStage: number;
+  bestWpm:      number;
+  bestCombo:    number;
+  runsPlayed:   number;
+  clears:       number;
+}
+
+export const arcadeApi = {
+  submitRun: (payload: ArcadeRunPayload, token: string) =>
+    apiFetch<{
+      runId:     string | null;
+      persisted: boolean;
+      xpEarned:  number;
+      newXp?:    number;
+      newLevel?: number;
+      leveledUp?: boolean;
+      newRank?:  string;
+    }>('/api/arcade/runs', { method: 'POST', body: JSON.stringify(payload), token }),
+
+  leaderboard: (gameId: ArcadeGameId, difficulty?: string, token?: string) => {
+    const qs = new URLSearchParams({ gameId });
+    if (difficulty && difficulty !== 'all') qs.set('difficulty', difficulty);
+    return apiFetch<{ gameId: ArcadeGameId; entries: ArcadeLeaderboardItem[] }>(
+      `/api/arcade/leaderboard?${qs.toString()}`,
+      token ? { token } : {},
+    );
+  },
+
+  mySummary: (token: string) =>
+    apiFetch<{
+      bestByGame: Record<string, ArcadeGameBest>;
+      recentRuns: Array<{
+        id:           string;
+        gameId:       ArcadeGameId;
+        difficulty:   string;
+        score:        number;
+        rank:         string;
+        stageReached: number;
+        completed:    boolean;
+        wpm:          number;
+        accuracy:     number;
+        maxCombo:     number;
+        metadata:     Record<string, unknown>;
+        xpEarned:     number;
+        createdAt:    string;
+      }>;
+    }>('/api/arcade/me', { token }),
+};
