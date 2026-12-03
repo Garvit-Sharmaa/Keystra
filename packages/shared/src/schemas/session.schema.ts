@@ -11,6 +11,7 @@ export const SessionSubmitSchema = z.object({
     lessonId: z.string().min(1).max(100).optional(), // slug like 'lesson-01-home-core', not a UUID
     chapterId: z.string().min(1).max(20).optional(), // academy chapter id like '1.6'
     difficulty: z.enum(['easy', 'intermediate', 'professional']).optional(),
+    timezone: z.string().min(1).max(64).optional(), // user IANA timezone e.g. 'Asia/Kolkata'
   }),
   results: z.object({
     wpm: z.number().min(0).max(ANTI_CHEAT.MAX_BELIEVABLE_WPM),

@@ -1,114 +1,123 @@
 'use client';
-/**
- * LiveKeyboard — Ghost Keyboard visual observer.
- *
- * CRITICAL RULES (do not violate):
- *   • ZERO calls to e.preventDefault() — this component never touches keyboard events.
- *   • ZERO interaction with useTypingEngine, typingStore, or session submission.
- *   • ZERO interaction with keyboardStore (that is the heatmap/SVG system).
- *   • It is a purely visual component: it receives `activeKey` as a prop and renders.
- *
- * Visual states (in priority order, highest wins):
- *   1. PRESSED  — activeKey matches this key's char → depress flash (overrides all)
- *   2. ALLOWED  — lesson mode + key in allowedKeys → persistent violet tint highlight
- *   3. DEFAULT  — all other keys → dim, recessed appearance
- */
 
-import React, { useState, useEffect } from 'react';
-
-// Each row is an array of { char, widthClass }.
-// `char` is the lowercase character used for hit-testing against activeKey/allowedKeys.
-// `display` is the label shown inside the key cap.
-// `flex` is the Tailwind flex-grow value for non-1-unit keys.
+import React, { useState, useEffect, useMemo } from 'react';
+import { TARGET_CHANGE_EVENT, type TargetChangeEventDetail } from '@/hooks/useKeyboardBridge';
+import { useSettingsStore, type KeyboardLayoutId } from '@/store/settingsStore';
 
 interface KeyDef {
-  char:    string;   // canonical lowercase key for comparisons
-  display: string;   // label rendered inside the cap
-  flex?:   number;   // flex-grow multiplier (1 = standard, 1.5 = backspace, etc.)
+  code:    string;
+  char:    string;
+  display: string;
+  shift?:  string;
+  flex?:   number;
+  hand:    'L' | 'R';
+  finger:  string;
+  color:   'rose' | 'amber' | 'emerald' | 'sky' | 'violet';
 }
 
-const ROW_0: KeyDef[] = [
-  { char: '`', display: '`' }, { char: '1', display: '1' },
-  { char: '2', display: '2' }, { char: '3', display: '3' },
-  { char: '4', display: '4' }, { char: '5', display: '5' },
-  { char: '6', display: '6' }, { char: '7', display: '7' },
-  { char: '8', display: '8' }, { char: '9', display: '9' },
-  { char: '0', display: '0' }, { char: '-', display: '-' },
-  { char: '=', display: '=' }, { char: 'backspace', display: '⌫', flex: 1.5 },
+const BASE_ROWS: KeyDef[][] = [
+  [
+    { code: 'Backquote',    char: '`', display: '`', shift: '~', hand: 'L', finger: 'Left Pinky',   color: 'rose' },
+    { code: 'Digit1',       char: '1', display: '1', shift: '!', hand: 'L', finger: 'Left Pinky',   color: 'rose' },
+    { code: 'Digit2',       char: '2', display: '2', shift: '@', hand: 'L', finger: 'Left Ring',    color: 'amber' },
+    { code: 'Digit3',       char: '3', display: '3', shift: '#', hand: 'L', finger: 'Left Middle',  color: 'emerald' },
+    { code: 'Digit4',       char: '4', display: '4', shift: '$', hand: 'L', finger: 'Left Index',   color: 'sky' },
+    { code: 'Digit5',       char: '5', display: '5', shift: '%', hand: 'L', finger: 'Left Index',   color: 'sky' },
+    { code: 'Digit6',       char: '6', display: '6', shift: '^', hand: 'R', finger: 'Right Index',  color: 'sky' },
+    { code: 'Digit7',       char: '7', display: '7', shift: '&', hand: 'R', finger: 'Right Index',  color: 'sky' },
+    { code: 'Digit8',       char: '8', display: '8', shift: '*', hand: 'R', finger: 'Right Middle', color: 'emerald' },
+    { code: 'Digit9',       char: '9', display: '9', shift: '(', hand: 'R', finger: 'Right Ring',   color: 'amber' },
+    { code: 'Digit0',       char: '0', display: '0', shift: ')', hand: 'R', finger: 'Right Pinky',  color: 'rose' },
+    { code: 'Minus',        char: '-', display: '-', shift: '_', hand: 'R', finger: 'Right Pinky',  color: 'rose' },
+    { code: 'Equal',        char: '=', display: '=', shift: '+', hand: 'R', finger: 'Right Pinky',  color: 'rose' },
+    { code: 'Backspace',    char: 'backspace', display: '⌫', flex: 1.5, hand: 'R', finger: 'Right Pinky', color: 'rose' },
+  ],
+  [
+    { code: 'Tab',          char: 'tab', display: 'tab', flex: 1.5, hand: 'L', finger: 'Left Pinky', color: 'rose' },
+    { code: 'KeyQ',         char: 'q', display: 'Q', hand: 'L', finger: 'Left Pinky',   color: 'rose' },
+    { code: 'KeyW',         char: 'w', display: 'W', hand: 'L', finger: 'Left Ring',    color: 'amber' },
+    { code: 'KeyE',         char: 'e', display: 'E', hand: 'L', finger: 'Left Middle',  color: 'emerald' },
+    { code: 'KeyR',         char: 'r', display: 'R', hand: 'L', finger: 'Left Index',   color: 'sky' },
+    { code: 'KeyT',         char: 't', display: 'T', hand: 'L', finger: 'Left Index',   color: 'sky' },
+    { code: 'KeyY',         char: 'y', display: 'Y', hand: 'R', finger: 'Right Index',  color: 'sky' },
+    { code: 'KeyU',         char: 'u', display: 'U', hand: 'R', finger: 'Right Index',  color: 'sky' },
+    { code: 'KeyI',         char: 'i', display: 'I', hand: 'R', finger: 'Right Middle', color: 'emerald' },
+    { code: 'KeyO',         char: 'o', display: 'O', hand: 'R', finger: 'Right Ring',   color: 'amber' },
+    { code: 'KeyP',         char: 'p', display: 'P', hand: 'R', finger: 'Right Pinky',  color: 'rose' },
+    { code: 'BracketLeft',  char: '[', display: '[', shift: '{', hand: 'R', finger: 'Right Pinky', color: 'rose' },
+    { code: 'BracketRight', char: ']', display: ']', shift: '}', hand: 'R', finger: 'Right Pinky', color: 'rose' },
+    { code: 'Backslash',    char: '\\', display: '\\', shift: '|', hand: 'R', finger: 'Right Pinky', color: 'rose' },
+  ],
+  [
+    { code: 'CapsLock',     char: 'capslock', display: 'caps', flex: 1.75, hand: 'L', finger: 'Left Pinky', color: 'rose' },
+    { code: 'KeyA',         char: 'a', display: 'A', hand: 'L', finger: 'Left Pinky',   color: 'rose' },
+    { code: 'KeyS',         char: 's', display: 'S', hand: 'L', finger: 'Left Ring',    color: 'amber' },
+    { code: 'KeyD',         char: 'd', display: 'D', hand: 'L', finger: 'Left Middle',  color: 'emerald' },
+    { code: 'KeyF',         char: 'f', display: 'F', hand: 'L', finger: 'Left Index',   color: 'sky' },
+    { code: 'KeyG',         char: 'g', display: 'G', hand: 'L', finger: 'Left Index',   color: 'sky' },
+    { code: 'KeyH',         char: 'h', display: 'H', hand: 'R', finger: 'Right Index',  color: 'sky' },
+    { code: 'KeyJ',         char: 'j', display: 'J', hand: 'R', finger: 'Right Index',  color: 'sky' },
+    { code: 'KeyK',         char: 'k', display: 'K', hand: 'R', finger: 'Right Middle', color: 'emerald' },
+    { code: 'KeyL',         char: 'l', display: 'L', hand: 'R', finger: 'Right Ring',   color: 'amber' },
+    { code: 'Semicolon',    char: ';', display: ';', shift: ':', hand: 'R', finger: 'Right Pinky', color: 'rose' },
+    { code: 'Quote',        char: "'", display: "'", shift: '"', hand: 'R', finger: 'Right Pinky', color: 'rose' },
+    { code: 'Enter',        char: 'enter', display: 'enter', flex: 2.25, hand: 'R', finger: 'Right Pinky', color: 'rose' },
+  ],
+  [
+    { code: 'ShiftLeft',    char: 'shiftleft', display: 'shift', flex: 2.25, hand: 'L', finger: 'Left Pinky', color: 'rose' },
+    { code: 'KeyZ',         char: 'z', display: 'Z', hand: 'L', finger: 'Left Pinky',   color: 'rose' },
+    { code: 'KeyX',         char: 'x', display: 'X', hand: 'L', finger: 'Left Ring',    color: 'amber' },
+    { code: 'KeyC',         char: 'c', display: 'C', hand: 'L', finger: 'Left Middle',  color: 'emerald' },
+    { code: 'KeyV',         char: 'v', display: 'V', hand: 'L', finger: 'Left Index',   color: 'sky' },
+    { code: 'KeyB',         char: 'b', display: 'B', hand: 'L', finger: 'Left Index',   color: 'sky' },
+    { code: 'KeyN',         char: 'n', display: 'N', hand: 'R', finger: 'Right Index',  color: 'sky' },
+    { code: 'KeyM',         char: 'm', display: 'M', hand: 'R', finger: 'Right Index',  color: 'sky' },
+    { code: 'Comma',        char: ',', display: ',', shift: '<', hand: 'R', finger: 'Right Middle', color: 'emerald' },
+    { code: 'Period',       char: '.', display: '.', shift: '>', hand: 'R', finger: 'Right Ring',   color: 'amber' },
+    { code: 'Slash',        char: '/', display: '/', shift: '?', hand: 'R', finger: 'Right Pinky',  color: 'rose' },
+    { code: 'ShiftRight',   char: 'shiftright', display: 'shift', flex: 2.75, hand: 'R', finger: 'Right Pinky', color: 'rose' },
+  ],
+  [
+    { code: 'ControlLeft',  char: 'ctrlleft',  display: 'ctrl', flex: 1.25, hand: 'L', finger: 'Left Pinky',  color: 'rose' },
+    { code: 'AltLeft',      char: 'altleft',   display: 'alt',  flex: 1.25, hand: 'L', finger: 'Left Thumb',  color: 'violet' },
+    { code: 'Space',        char: ' ',         display: '⎵',    flex: 6,    hand: 'R', finger: 'Thumb',       color: 'violet' },
+    { code: 'AltRight',     char: 'altright',  display: 'alt',  flex: 1.25, hand: 'R', finger: 'Right Thumb', color: 'violet' },
+    { code: 'ControlRight', char: 'ctrlright', display: 'ctrl', flex: 1.25, hand: 'R', finger: 'Right Pinky', color: 'rose' },
+  ],
 ];
 
-const ROW_1: KeyDef[] = [
-  { char: 'tab', display: 'tab', flex: 1.5 },
-  { char: 'q', display: 'Q' }, { char: 'w', display: 'W' },
-  { char: 'e', display: 'E' }, { char: 'r', display: 'R' },
-  { char: 't', display: 'T' }, { char: 'y', display: 'Y' },
-  { char: 'u', display: 'U' }, { char: 'i', display: 'I' },
-  { char: 'o', display: 'O' }, { char: 'p', display: 'P' },
-  { char: '[', display: '[' }, { char: ']', display: ']' },
-  { char: '\\', display: '\\' },
-];
-
-const ROW_2: KeyDef[] = [
-  { char: 'capslock', display: 'caps', flex: 1.75 },
-  { char: 'a', display: 'A' }, { char: 's', display: 'S' },
-  { char: 'd', display: 'D' }, { char: 'f', display: 'F' },
-  { char: 'g', display: 'G' }, { char: 'h', display: 'H' },
-  { char: 'j', display: 'J' }, { char: 'k', display: 'K' },
-  { char: 'l', display: 'L' }, { char: ';', display: ';' },
-  { char: "'", display: "'" },
-  { char: 'enter', display: 'enter', flex: 2.25 },
-];
-
-const ROW_3: KeyDef[] = [
-  { char: 'shift', display: 'shift', flex: 2.25 },
-  { char: 'z', display: 'Z' }, { char: 'x', display: 'X' },
-  { char: 'c', display: 'C' }, { char: 'v', display: 'V' },
-  { char: 'b', display: 'B' }, { char: 'n', display: 'N' },
-  { char: 'm', display: 'M' }, { char: ',', display: ',' },
-  { char: '.', display: '.' }, { char: '/', display: '/' },
-  { char: 'shift', display: 'shift', flex: 2.75 },
-];
-
-const ROW_4: KeyDef[] = [
-  { char: 'control', display: 'ctrl', flex: 1.25 },
-  { char: 'alt',     display: 'alt',  flex: 1.25 },
-  { char: ' ',       display: '⎵',    flex: 6    },   // spacebar
-  { char: 'alt',     display: 'alt',  flex: 1.25 },
-  { char: 'control', display: 'ctrl', flex: 1.25 },
-];
-
-const ALL_ROWS: KeyDef[][] = [ROW_0, ROW_1, ROW_2, ROW_3, ROW_4];
-
-
-export interface LiveKeyboardProps {
-  /** 'lesson' = show allowed-key highlights; 'practice' = no highlights */
-  mode:        'lesson' | 'practice';
-  /** Full cumulative allowed key set for the current lesson (lowercase chars) */
-  allowedKeys: string[];
-}
-
-// Maps each key to the standard touch-typing finger color.
-const FINGER_MAP: Record<string, string> = {
-  // Pinky (Rose)
-  '`': 'rose', '1': 'rose', 'q': 'rose', 'a': 'rose', 'z': 'rose',
-  'tab': 'rose', 'capslock': 'rose', 'shift': 'rose', 'control': 'rose',
-  '0': 'rose', '-': 'rose', '=': 'rose', 'p': 'rose', '[': 'rose', ']': 'rose', '\\': 'rose',
-  ';': 'rose', "'": 'rose', 'enter': 'rose', '/': 'rose', 'backspace': 'rose',
-  // Ring (Amber)
-  '2': 'amber', 'w': 'amber', 's': 'amber', 'x': 'amber',
-  '9': 'amber', 'o': 'amber', 'l': 'amber', '.': 'amber',
-  // Middle (Emerald)
-  '3': 'emerald', 'e': 'emerald', 'd': 'emerald', 'c': 'emerald',
-  '8': 'emerald', 'i': 'emerald', 'k': 'emerald', ',': 'emerald',
-  // Index (Sky)
-  '4': 'sky', '5': 'sky', 'r': 'sky', 't': 'sky', 'f': 'sky', 'g': 'sky', 'v': 'sky', 'b': 'sky',
-  '6': 'sky', '7': 'sky', 'y': 'sky', 'u': 'sky', 'h': 'sky', 'j': 'sky', 'n': 'sky', 'm': 'sky',
-  // Thumbs (Violet)
-  ' ': 'violet', 'alt': 'violet',
+const LAYOUT_OVERRIDES: Record<KeyboardLayoutId, Record<string, { char: string; display: string; shift?: string }>> = {
+  qwerty: {},
+  dvorak: {
+    Minus: { char: '[', display: '[', shift: '{' }, Equal: { char: ']', display: ']', shift: '}' },
+    KeyQ: { char: "'", display: "'", shift: '"' }, KeyW: { char: ',', display: ',', shift: '<' },
+    KeyE: { char: '.', display: '.', shift: '>' }, KeyR: { char: 'p', display: 'P' }, KeyT: { char: 'y', display: 'Y' },
+    KeyY: { char: 'f', display: 'F' }, KeyU: { char: 'g', display: 'G' }, KeyI: { char: 'c', display: 'C' },
+    KeyO: { char: 'r', display: 'R' }, KeyP: { char: 'l', display: 'L' },
+    BracketLeft: { char: '/', display: '/', shift: '?' }, BracketRight: { char: '=', display: '=', shift: '+' },
+    KeyA: { char: 'a', display: 'A' }, KeyS: { char: 'o', display: 'O' }, KeyD: { char: 'e', display: 'E' },
+    KeyF: { char: 'u', display: 'U' }, KeyG: { char: 'i', display: 'I' }, KeyH: { char: 'd', display: 'D' },
+    KeyJ: { char: 'h', display: 'H' }, KeyK: { char: 't', display: 'T' }, KeyL: { char: 'n', display: 'N' },
+    Semicolon: { char: 's', display: 'S' }, Quote: { char: '-', display: '-', shift: '_' },
+    KeyZ: { char: ';', display: ';', shift: ':' }, KeyX: { char: 'q', display: 'Q' }, KeyC: { char: 'j', display: 'J' },
+    KeyV: { char: 'k', display: 'K' }, KeyB: { char: 'x', display: 'X' }, KeyN: { char: 'b', display: 'B' },
+    KeyM: { char: 'm', display: 'M' }, Comma: { char: 'w', display: 'W' }, Period: { char: 'v', display: 'V' },
+    Slash: { char: 'z', display: 'Z' },
+  },
+  colemak: {
+    KeyE: { char: 'f', display: 'F' }, KeyR: { char: 'p', display: 'P' }, KeyT: { char: 'g', display: 'G' },
+    KeyY: { char: 'j', display: 'J' }, KeyU: { char: 'l', display: 'L' }, KeyI: { char: 'u', display: 'U' },
+    KeyO: { char: 'y', display: 'Y' }, KeyP: { char: ';', display: ';', shift: ':' },
+    KeyS: { char: 'r', display: 'R' }, KeyD: { char: 's', display: 'S' }, KeyF: { char: 't', display: 'T' },
+    KeyG: { char: 'd', display: 'D' }, KeyJ: { char: 'n', display: 'N' }, KeyK: { char: 'e', display: 'E' },
+    KeyL: { char: 'i', display: 'I' }, Semicolon: { char: 'o', display: 'O' }, KeyN: { char: 'k', display: 'K' },
+  },
 };
 
-// Explicit Tailwind classes for each finger color to ensure they are not purged.
-const COLOR_CLASSES: Record<string, { bgAllowed: string, borderAllowed: string, textAllowed: string, bgPressed: string, borderPressed: string, shadowPressed: string, dot: string }> = {
+const COLOR_CLASSES: Record<
+  KeyDef['color'],
+  { bgAllowed: string; borderAllowed: string; textAllowed: string; bgPressed: string; borderPressed: string; shadowPressed: string; dot: string }
+> = {
   rose: {
     bgAllowed: 'bg-rose-500/20 dark:bg-rose-500/10', borderAllowed: 'border-rose-500/50', textAllowed: 'text-rose-600 dark:text-rose-400',
     bgPressed: 'bg-rose-500', borderPressed: 'border-rose-400', shadowPressed: 'shadow-[0_0_12px_rgba(244,63,94,0.6)]', dot: 'bg-rose-500',
@@ -131,65 +140,75 @@ const COLOR_CLASSES: Record<string, { bgAllowed: string, borderAllowed: string, 
   },
 };
 
+export interface LiveKeyboardProps {
+  mode:        'lesson' | 'practice';
+  allowedKeys: string[];
+}
 
 interface KeyCapProps {
   keyDef:      KeyDef;
   isAllowed:   boolean;
   isPressed:   boolean;
+  isTarget:    boolean;
 }
 
-const KeyCap = React.memo(function KeyCap({ keyDef, isAllowed, isPressed }: KeyCapProps) {
-  const fingerColor = FINGER_MAP[keyDef.char] || 'violet';
-  const colors = COLOR_CLASSES[fingerColor]!;
+const KeyCap = React.memo(function KeyCap({ keyDef, isAllowed, isPressed, isTarget }: KeyCapProps) {
+  const colors = COLOR_CLASSES[keyDef.color];
 
-  let bgClass      = 'bg-surface-1';
-  let borderClass  = 'border-surface-2';
-  let textClass    = 'text-untyped';
-  let shadowClass  = 'shadow-sm';
+  let bgClass        = 'bg-surface-1';
+  let borderClass    = 'border-surface-2';
+  let textClass      = 'text-untyped';
+  let shadowClass    = 'shadow-sm';
   let transformClass = '';
 
   if (isAllowed && !isPressed) {
-    // TARGET/ALLOWED — finger color tint, brighter label, glowing border
     bgClass     = colors.bgAllowed;
     borderClass = colors.borderAllowed;
     textClass   = colors.textAllowed;
     shadowClass = '';
   }
 
+  if (isTarget && !isPressed) {
+    bgClass     = 'bg-violet/20';
+    borderClass = 'border-violet ring-1 ring-violet/60';
+    textClass   = 'text-violet font-bold';
+    shadowClass = 'shadow-[0_0_10px_rgba(0,102,204,0.28)]';
+  }
+
   if (isPressed) {
-    // PRESSED — full depress flash: translate down, bright bg, white text
-    bgClass       = colors.bgPressed;
-    borderClass   = colors.borderPressed;
-    textClass     = 'text-white';
-    shadowClass   = colors.shadowPressed;
+    bgClass        = colors.bgPressed;
+    borderClass    = colors.borderPressed;
+    textClass      = 'text-white';
+    shadowClass    = colors.shadowPressed;
     transformClass = 'translate-y-[2px]';
   }
 
   return (
     <div
       className={[
-        // Layout
         'relative flex items-center justify-center',
-        'h-9 min-w-[2rem] rounded-lg border select-none',
-        // Transitions — fast press, smooth release
-        'transition-all',
+        'h-9 min-w-[2rem] rounded-lg border select-none transition-all',
         isPressed ? 'duration-[30ms]' : 'duration-150',
-        // State-driven classes
         bgClass, borderClass, textClass, shadowClass, transformClass,
-        // Typography
         'text-[10px] font-mono font-medium tracking-wide',
-        // Modifier keys get slightly smaller text
         keyDef.flex && keyDef.flex > 1 ? 'text-[8px]' : '',
       ].filter(Boolean).join(' ')}
       style={{ flex: keyDef.flex ?? 1 }}
       aria-label={keyDef.display}
     >
-      {/* Key label */}
       <span style={{ pointerEvents: 'none', userSelect: 'none' }}>
         {keyDef.display}
       </span>
 
-      {/* Pressed: bottom-edge light strip (depth illusion) */}
+      {keyDef.shift && (
+        <span
+          className="absolute top-0.5 left-1 text-[7px] opacity-45"
+          style={{ pointerEvents: 'none', userSelect: 'none' }}
+        >
+          {keyDef.shift}
+        </span>
+      )}
+
       {isPressed && (
         <span
           className="absolute bottom-0 left-1 right-1 h-[2px] rounded-full bg-white/30"
@@ -197,8 +216,7 @@ const KeyCap = React.memo(function KeyCap({ keyDef, isAllowed, isPressed }: KeyC
         />
       )}
 
-      {/* Allowed (not pressed): tiny colored dot at bottom edge */}
-      {isAllowed && !isPressed && (
+      {isAllowed && !isPressed && !isTarget && (
         <span
           className={`absolute bottom-[3px] left-1/2 -translate-x-1/2 w-1 h-1 rounded-full ${colors.dot} opacity-50`}
           style={{ pointerEvents: 'none' }}
@@ -208,34 +226,92 @@ const KeyCap = React.memo(function KeyCap({ keyDef, isAllowed, isPressed }: KeyC
   );
 });
 
-
 const LiveKeyboard = React.memo(function LiveKeyboard({
   mode,
   allowedKeys,
 }: LiveKeyboardProps) {
-  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const keyboardLayout  = useSettingsStore((s) => s.keyboardLayout);
+  const showFingerGuide = useSettingsStore((s) => s.showFingerGuide);
+
+  const [pressedCodes, setPressedCodes] = useState<Set<string>>(() => new Set());
+  const [targetChar,   setTargetChar]   = useState<string | null>(null);
+
+  const rows = useMemo<KeyDef[][]>(() => {
+    const overrides = LAYOUT_OVERRIDES[keyboardLayout] ?? {};
+    return BASE_ROWS.map((row) =>
+      row.map((k) => {
+        const ov = overrides[k.code];
+        return ov ? { ...k, ...ov } : k;
+      }),
+    );
+  }, [keyboardLayout]);
+
+  const flatKeys = useMemo(() => rows.flat(), [rows]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat) return;
-      if (e.key === 'Tab') return;
-      setActiveKey(e.key.toLowerCase());
+      if (e.repeat || e.key === 'Tab') return;
+      setPressedCodes((prev) => {
+        if (prev.has(e.code)) return prev;
+        const next = new Set(prev);
+        next.add(e.code);
+        return next;
+      });
     };
     const onKeyUp = (e: KeyboardEvent) => {
-      setActiveKey((prev) => (prev === e.key.toLowerCase() ? null : prev));
+      setPressedCodes((prev) => {
+        if (!prev.has(e.code)) return prev;
+        const next = new Set(prev);
+        next.delete(e.code);
+        return next;
+      });
     };
+    const onBlur = () => setPressedCodes(new Set());
+
+    const onTarget = (e: Event) => {
+      const detail = (e as CustomEvent<TargetChangeEventDetail>).detail;
+      if (detail.char !== undefined) {
+        setTargetChar(detail.char);
+      } else if (detail.code === 'Space') {
+        setTargetChar(' ');
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup',   onKeyUp);
+    window.addEventListener('blur',    onBlur);
+    window.addEventListener(TARGET_CHANGE_EVENT, onTarget);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup',   onKeyUp);
+      window.removeEventListener('blur',    onBlur);
+      window.removeEventListener(TARGET_CHANGE_EVENT, onTarget);
     };
   }, []);
-  // Build a Set for O(1) lookup — memoized so it only rebuilds when allowedKeys changes
-  const allowedSet = React.useMemo(
-    () => new Set(allowedKeys.map((k) => k.toLowerCase())),
-    [allowedKeys],
-  );
+
+  const allowedSet = useMemo(() => {
+    const s = new Set<string>();
+    for (const k of allowedKeys) {
+      s.add(k);
+      s.add(k.toLowerCase());
+    }
+    return s;
+  }, [allowedKeys]);
+
+  // Resolve target physical key & opposite Shift key requirement
+  const targetMeta = useMemo(() => {
+    if (!targetChar) return null;
+    const matched = flatKeys.find(
+      (k) => k.char === targetChar.toLowerCase() || k.shift === targetChar,
+    );
+    if (!matched) return null;
+    const needsShift =
+      (targetChar >= 'A' && targetChar <= 'Z') ||
+      (matched.shift !== undefined && matched.shift === targetChar);
+    const shiftCode = needsShift ? (matched.hand === 'L' ? 'ShiftRight' : 'ShiftLeft') : null;
+    const shiftLabel = shiftCode === 'ShiftRight' ? 'Right Shift' : shiftCode === 'ShiftLeft' ? 'Left Shift' : null;
+    return { keyDef: matched, needsShift, shiftCode, shiftLabel };
+  }, [targetChar, flatKeys]);
 
   return (
     <div
@@ -243,21 +319,43 @@ const LiveKeyboard = React.memo(function LiveKeyboard({
       aria-label="Ghost keyboard — visual key indicator"
       role="presentation"
     >
-      {/* Keyboard rows */}
+      {/* Interactive Finger & Opposite-Shift Guide */}
+      {showFingerGuide && targetMeta && (
+        <div className="flex items-center justify-center gap-2 mb-2 text-[11px] font-mono">
+          <span className="px-2 py-0.5 rounded-md bg-violet/15 border border-violet/30 text-violet font-semibold">
+            {targetChar === ' ' ? 'Space' : targetChar}
+          </span>
+          <span className="text-muted">
+            {targetMeta.shiftLabel ? `${targetMeta.shiftLabel} + ` : ''}
+            <span className="text-correct font-medium">{targetMeta.keyDef.finger}</span>
+          </span>
+          {keyboardLayout !== 'qwerty' && (
+            <span className="text-[9px] uppercase px-1.5 py-0.5 rounded bg-surface-2 text-untyped">
+              {keyboardLayout}
+            </span>
+          )}
+        </div>
+      )}
+
       <div className="flex flex-col gap-[3px]">
-        {ALL_ROWS.map((row, rowIdx) => (
+        {rows.map((row, rowIdx) => (
           <div key={rowIdx} className="flex gap-[3px] w-full">
-            {row.map((keyDef, keyIdx) => {
+            {row.map((keyDef) => {
               const isAllowed =
-                mode === 'lesson' && allowedSet.has(keyDef.char);
-              const isPressed =
-                activeKey !== null && keyDef.char === activeKey;
+                mode === 'lesson' &&
+                (allowedSet.has(keyDef.char) || Boolean(keyDef.shift && allowedSet.has(keyDef.shift)));
+              const isPressed = pressedCodes.has(keyDef.code);
+              const isTarget  =
+                Boolean(targetMeta) &&
+                (targetMeta!.keyDef.code === keyDef.code || targetMeta!.shiftCode === keyDef.code);
+
               return (
                 <KeyCap
-                  key={`${rowIdx}-${keyIdx}-${keyDef.char}`}
+                  key={keyDef.code}
                   keyDef={keyDef}
                   isAllowed={isAllowed}
                   isPressed={isPressed}
+                  isTarget={isTarget}
                 />
               );
             })}
@@ -265,7 +363,6 @@ const LiveKeyboard = React.memo(function LiveKeyboard({
         ))}
       </div>
 
-      {/* Legend (lesson mode only) */}
       {mode === 'lesson' && allowedKeys.length > 0 && (
         <div className="flex items-center gap-4 mt-2 px-1 justify-end">
           <div className="flex items-center gap-1.5">

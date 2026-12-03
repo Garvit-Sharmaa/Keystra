@@ -11,12 +11,11 @@ export interface TypingSessionConfig {
   wordCount: number;
   language: string;
   lessonId?: string;
-  /**
-   * Full cumulative set of keys permitted in this lesson's generated text.
-   * Set from LessonConfig.allowedKeys when in lesson mode; undefined in practice mode.
-   * Consumed by LiveKeyboard to illuminate the "home zone" keys on the ghost keyboard.
-   */
   allowedKeys?: string[];
+  /** Client practice sub-mode (maps to standard DB modes on submit) */
+  practiceKind?: 'standard' | 'quote' | 'code' | 'daily' | 'custom';
+  punctuation?: boolean;
+  numbers?: boolean;
 }
 
 /** Final computed results after a session ends */
@@ -33,6 +32,8 @@ export interface TypingResults {
   keystrokeEvents: KeystrokeEvent[];
   /** Per-key error map: key char → { errors, total } */
   weakKeyMap: Record<string, { errors: number; total: number }>;
+  /** Unique words mistyped during the session (for 1-click "Practice Missed Words") */
+  missedWords?: string[];
 }
 
 /** Shape stored in typing_sessions table */

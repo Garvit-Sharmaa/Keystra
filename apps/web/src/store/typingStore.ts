@@ -22,6 +22,7 @@ export interface SessionSubmitState {
   xpGained: number;
   sessionId?: string;
   error?: string;
+  unlockedAchievements?: Array<{ slug: string; xpReward: number }>;
 }
 
 interface TypingState {

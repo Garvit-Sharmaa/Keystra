@@ -210,6 +210,19 @@ html {
   opacity: 1;
 }
 
+.typing-caret.caret-block {
+  width: 0.65em;
+  opacity: 0.35;
+  border-radius: 3px;
+}
+
+.typing-caret.caret-underline {
+  width: 0.65em;
+  height: 3px !important;
+  transform: translateY(1.85rem);
+  border-radius: 2px;
+}
+
 @keyframes caretBlink {
 
   0%,

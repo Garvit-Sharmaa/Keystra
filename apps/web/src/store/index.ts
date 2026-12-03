@@ -7,5 +7,5 @@ export { useUserStore, selectUser, selectTokens,
          selectIsAuthed, selectUserStats }   from './userStore';
 
 export { useAnalyticsStore }   from './analyticsStore';
-export { useUiStore }          from './uiStore';
+export { useSettingsStore }    from './settingsStore';
 export { useMultiplayerStore } from './multiplayerStore';

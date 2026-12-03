@@ -62,11 +62,33 @@ export const QWERTY: Readonly<Record<string, PhysicalKey>> = Object.freeze({
   '.': { row: 3, finger: 'RR', hand: 'R', isPinky: false },
   '/': { row: 3, finger: 'RP', hand: 'R', isPinky: true  },
   ' ': { row: 4, finger: 'RT', hand: 'R', isPinky: false },
+  // Shifted symbols mapped to their physical base keys
+  '~': { row: 0, finger: 'LP', hand: 'L', isPinky: true  },
+  '!': { row: 0, finger: 'LP', hand: 'L', isPinky: true  },
+  '@': { row: 0, finger: 'LR', hand: 'L', isPinky: false },
+  '#': { row: 0, finger: 'LM', hand: 'L', isPinky: false },
+  '$': { row: 0, finger: 'LI', hand: 'L', isPinky: false },
+  '%': { row: 0, finger: 'LI', hand: 'L', isPinky: false },
+  '^': { row: 0, finger: 'RI', hand: 'R', isPinky: false },
+  '&': { row: 0, finger: 'RI', hand: 'R', isPinky: false },
+  '*': { row: 0, finger: 'RM', hand: 'R', isPinky: false },
+  '(': { row: 0, finger: 'RR', hand: 'R', isPinky: false },
+  ')': { row: 0, finger: 'RP', hand: 'R', isPinky: true  },
+  '_': { row: 0, finger: 'RP', hand: 'R', isPinky: true  },
+  '+': { row: 0, finger: 'RP', hand: 'R', isPinky: true  },
+  '{': { row: 1, finger: 'RP', hand: 'R', isPinky: true  },
+  '}': { row: 1, finger: 'RP', hand: 'R', isPinky: true  },
+  '|': { row: 1, finger: 'RP', hand: 'R', isPinky: true  },
+  ':': { row: 2, finger: 'RP', hand: 'R', isPinky: true  },
+  '"': { row: 2, finger: 'RP', hand: 'R', isPinky: true  },
+  '<': { row: 3, finger: 'RM', hand: 'R', isPinky: false },
+  '>': { row: 3, finger: 'RR', hand: 'R', isPinky: false },
+  '?': { row: 3, finger: 'RP', hand: 'R', isPinky: true  },
 });
 
 /** Lookup a character's physical properties. Returns null for unmapped chars. */
 export function getKeyData(char: string): PhysicalKey | null {
-  return QWERTY[char.toLowerCase()] ?? null;
+  return QWERTY[char] ?? QWERTY[char.toLowerCase()] ?? null;
 }
 
 /** Map compact finger code → canonical FingerName string */

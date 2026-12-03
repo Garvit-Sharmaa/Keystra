@@ -6,6 +6,7 @@ import {
   selectHoveredKeyId, selectHeatmapData,
 } from '@/store/keyboardStore';
 import { Row } from './Row';
+import { useSettingsStore } from '@/store/settingsStore';
 import type { KeyboardLayout } from '@keystra/shared';
 
 interface KeyboardProps {
@@ -29,6 +30,7 @@ export function Keyboard({ className, layout: layoutProp, controlsSlot }: Keyboa
   const showFingerColors   = useKeyboardStore(selectShowFingerColors);
   const hoveredKeyId       = useKeyboardStore(selectHoveredKeyId);
   const heatmapData        = useKeyboardStore(selectHeatmapData);
+  const keyboardLayout     = useSettingsStore((s) => s.keyboardLayout);
 
   // Track raw mouse position relative to the wrapper div for tooltip placement
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -47,12 +49,13 @@ export function Keyboard({ className, layout: layoutProp, controlsSlot }: Keyboa
     [hoveredKeyId, layout],
   );
 
-  // Load layout once
+  // Load selected layout (qwerty | dvorak | colemak) whenever layout preference changes
   useEffect(() => {
     if (layoutProp) { setLayout(layoutProp); return; }
-    if (layout)     return;
+    const targetId = `${keyboardLayout}-ansi-104`;
+    if (layout?.id === targetId) return;
     let cancelled = false;
-    fetch('/layouts/qwerty-ansi.json')
+    fetch(`/layouts/${keyboardLayout}-ansi.json`)
       .then((r) => {
         if (!r.ok) throw new Error(`Layout fetch failed (${r.status})`);
         return r.json();
@@ -62,7 +65,7 @@ export function Keyboard({ className, layout: layoutProp, controlsSlot }: Keyboa
       })
       .catch(console.error);
     return () => { cancelled = true; };
-  }, [layoutProp, layout, setLayout]);
+  }, [layoutProp, layout?.id, keyboardLayout, setLayout]);
 
   if (!layout) {
     return (

@@ -23,7 +23,10 @@ export function dispatchKeyPressEvent(detail: KeyPressEventDetail) {
 /** Dispatch this from the engine when target character changes */
 export const TARGET_CHANGE_EVENT = 'tm:targetchange' as const;
 
-export interface TargetChangeEventDetail { code: string; }
+export interface TargetChangeEventDetail {
+  code: string;
+  char?: string;
+}
 
 export function dispatchTargetChangeEvent(detail: TargetChangeEventDetail) {
   window.dispatchEvent(new CustomEvent(TARGET_CHANGE_EVENT, { detail }));

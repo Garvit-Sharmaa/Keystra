@@ -5,12 +5,16 @@ import { useAuth } from '@/hooks/useAuth';
 import { useUserStore, selectUser } from '@/store/userStore';
 import { RANK_COLORS } from '@keystra/shared';
 import type { UserRank } from '@keystra/shared';
+import { Settings } from 'lucide-react';
 import { ThemeToggle } from '@/components/ThemeToggle';
 
 const NAV_LINKS = [
-  { href: '/practice', label: 'arena', icon: '⌨' },
-  { href: '/learn', label: 'academy', icon: '🎓' },
-  { href: '/dashboard', label: 'stats', icon: '📊' },
+  { href: '/practice',     label: 'arena',        icon: '⌨' },
+  { href: '/learn',        label: 'academy',      icon: '🎓' },
+  { href: '/race',         label: 'race',         icon: '🏁' },
+  { href: '/leaderboard',  label: 'ranks',        icon: '👑' },
+  { href: '/achievements', label: 'badges',       icon: '🏆' },
+  { href: '/dashboard',    label: 'stats',        icon: '📊' },
 ] as const;
 
 function NavHeader() {
@@ -50,14 +54,24 @@ function NavHeader() {
       </nav>
 
       {/* User section */}
-      <div className="flex items-center gap-3 shrink-0">
+      <div className="flex items-center gap-2.5 shrink-0">
+        <Link
+          href="/settings"
+          aria-label="Settings"
+          title="Settings"
+          className="flex items-center justify-center w-9 h-9 rounded-lg border border-surface-3
+                     text-muted hover:border-violet/40 hover:text-violet-light hover:bg-violet/8 transition-all"
+        >
+          <Settings size={15} strokeWidth={2} />
+        </Link>
+
         {/* Theme toggle — always visible, before auth controls */}
         <ThemeToggle />
 
         {isAuthenticated && user ? (
           <>
-            {/* XP rank dot + username */}
-            <div className="flex items-center gap-2">
+            {/* XP rank dot + username → Profile */}
+            <Link href="/profile" className="flex items-center gap-2 hover:opacity-80 transition-opacity">
               <span
                 className="w-2 h-2 rounded-full"
                 style={{
@@ -66,7 +80,7 @@ function NavHeader() {
                 }}
               />
               <span className="font-mono text-sm text-correct font-semibold">{user.username}</span>
-            </div>
+            </Link>
             <button
               onClick={logout}
               id="logout-btn"

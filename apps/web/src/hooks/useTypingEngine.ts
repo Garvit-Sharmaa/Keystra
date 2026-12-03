@@ -2,9 +2,18 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 import { useTypingStore } from '@/store/typingStore';
+import { useSettingsStore } from '@/store/settingsStore';
+import { useAnalyticsStore } from '@/store/analyticsStore';
 import type { KeystrokeEvent } from '@keystra/shared';
 import { ANTI_CHEAT } from '@keystra/shared';
 import { dispatchKeyPressEvent, dispatchTargetChangeEvent } from '@/hooks/useKeyboardBridge';
+import { playKeySound } from '@/lib/soundEngine';
+import {
+  pickRandomQuote,
+  pickRandomCodeSnippet,
+  getLocalDailyChallengeWords,
+  applyPracticeModifiers,
+} from '@/lib/practiceCorpus';
 
 interface EngineState {
   wordIdx:   number;
@@ -45,6 +54,8 @@ export interface TypingEngineHandles {
   handleWrapperClick: () => void;
   /** The raw keydown handler (attached to the hidden input) */
   handleKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => void;
+  /** Mobile soft-keyboard / IME fallback text input handler */
+  handleTextInput: (text: string) => void;
   /** Re-generate a fresh session (called by "Restart" or config change) */
   startNewSession: () => void;
 }
@@ -209,9 +220,10 @@ export function useTypingEngine(): TypingEngineHandles {
     const currentWord = wordList[wIdx];
     if (!currentWord) return;
     if (cIdx < currentWord.length) {
-      dispatchTargetChangeEvent({ code: charToCode(currentWord[cIdx]) });
+      const ch = currentWord[cIdx]!;
+      dispatchTargetChangeEvent({ code: charToCode(ch), char: ch });
     } else if (wIdx + 1 < wordList.length) {
-      dispatchTargetChangeEvent({ code: 'Space' });
+      dispatchTargetChangeEvent({ code: 'Space', char: ' ' });
     }
   }, []);
 
@@ -243,6 +255,15 @@ export function useTypingEngine(): TypingEngineHandles {
       ? Math.max(1, e.wordIdx + (e.input.length > 0 ? 1 : 0))
       : liveWords.length;
 
+    const missedWordSet = new Set<string>();
+    e.errorWordIndices.forEach((idx) => {
+      const w = liveWords[idx];
+      if (w) missedWordSet.add(w);
+    });
+    if (e.input.length > 0 && liveWords[e.wordIdx] && e.input !== liveWords[e.wordIdx]!.slice(0, e.input.length)) {
+      missedWordSet.add(liveWords[e.wordIdx]!);
+    }
+
     return {
       wpm,
       rawWpm,
@@ -254,6 +275,7 @@ export function useTypingEngine(): TypingEngineHandles {
       durationMs:   elapsedMs,
       keystrokeEvents: e.keystrokeEvents,
       weakKeyMap,
+      missedWords:  Array.from(missedWordSet),
     };
   }, []);
 
@@ -263,7 +285,9 @@ export function useTypingEngine(): TypingEngineHandles {
     if (timerIntervalRef.current)  clearInterval(timerIntervalRef.current);
     statsIntervalRef.current = null;
     timerIntervalRef.current = null;
-    completeSession(buildResults());
+    const finalResults = buildResults();
+    useAnalyticsStore.getState().recordBigrams(finalResults.keystrokeEvents);
+    completeSession(finalResults);
   }, [buildResults, completeSession]);
 
   // START SESSION INTERVALS (stats tick + countdown timer)
@@ -346,12 +370,22 @@ export function useTypingEngine(): TypingEngineHandles {
         `lessonId="${liveConfig.lessonId}"`,
       );
       newWords = ['CONFIG-ERROR', 'MISSING-WORDS'];
+    } else if (liveConfig.practiceKind === 'custom' && liveWords.length > 0) {
+      newWords = liveWords;
+    } else if (liveConfig.practiceKind === 'quote' || liveConfig.mode === 'quote') {
+      newWords = pickRandomQuote().words;
+    } else if (liveConfig.practiceKind === 'code') {
+      newWords = pickRandomCodeSnippet().words;
+    } else if (liveConfig.practiceKind === 'daily') {
+      newWords = getLocalDailyChallengeWords().words;
     } else {
-      // In time mode, pre-generate enough words so fast typists don't run out
       const count = liveConfig.mode === 'time'
         ? Math.max(liveConfig.wordCount, 200)
         : liveConfig.wordCount;
-      newWords = pickWords(count);
+      newWords = applyPracticeModifiers(pickWords(count), {
+        punctuation: liveConfig.punctuation,
+        numbers:     liveConfig.numbers,
+      });
     }
 
     initSession(liveConfig, newWords);
@@ -429,6 +463,7 @@ export function useTypingEngine(): TypingEngineHandles {
 
         // Record Space keystroke for accurate standard WPM and weak-key analytics
         const isSpaceCorrect = eng.charIdx >= word.length;
+        playKeySound(useSettingsStore.getState().soundPack, isSpaceCorrect);
         eng.totalKeystrokes++;
         if (isSpaceCorrect) eng.correctKeystrokes++;
 
@@ -496,6 +531,7 @@ export function useTypingEngine(): TypingEngineHandles {
       // If user typed past the word's length, expected char is Space (never undefined)
       const expectedChar = isAtWordEnd ? ' ' : word[charIdx];
       const isCorrect    = !isAtWordEnd && e.key === expectedChar;
+      playKeySound(useSettingsStore.getState().soundPack, isCorrect);
 
       // Track stats
       eng.totalKeystrokes++;
@@ -556,6 +592,21 @@ export function useTypingEngine(): TypingEngineHandles {
      scrollToCurrentWord, setCaretTyping, finishSession, dispatchNextTarget],
   );
 
+  // Mobile soft-keyboard / IME fallback: feed committed characters into handleKeyDown
+  const handleTextInput = useCallback((text: string) => {
+    for (const ch of text) {
+      const synthetic = {
+        key: ch,
+        code: charToCode(ch),
+        ctrlKey: false,
+        altKey: false,
+        metaKey: false,
+        preventDefault: () => {},
+      } as React.KeyboardEvent<HTMLInputElement>;
+      handleKeyDown(synthetic);
+    }
+  }, [handleKeyDown]);
+
   // WRAPPER CLICK → focus hidden input
   const handleWrapperClick = useCallback(() => {
     inputRef.current?.focus();
@@ -606,6 +657,7 @@ export function useTypingEngine(): TypingEngineHandles {
     inputRef,
     handleWrapperClick,
     handleKeyDown,
+    handleTextInput,
     startNewSession,
   };
 }

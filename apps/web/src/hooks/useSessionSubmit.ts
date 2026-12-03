@@ -63,6 +63,11 @@ export function useSessionSubmit(): SubmitState {
       }
     }
 
+    let timezone: string | undefined;
+    try {
+      timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    } catch { /* ignore */ }
+
     const payload: SessionSubmitPayload = {
       config: {
         mode:      config.mode,
@@ -72,6 +77,7 @@ export function useSessionSubmit(): SubmitState {
         ...(lessonId ? { lessonId } : {}),
         ...(chapterId ? { chapterId } : {}),
         ...(difficulty ? { difficulty } : {}),
+        ...(timezone ? { timezone } : {}),
       },
       results: {
         wpm:          Math.max(0, Math.round(results.wpm)),
@@ -87,11 +93,12 @@ export function useSessionSubmit(): SubmitState {
     };
 
     sessionsApi.submit(payload, tokens.accessToken)
-      .then(({ xpGained, isFlagged, sessionId }) => {
+      .then(({ xpGained, isFlagged, sessionId, unlockedAchievements }) => {
         setSubmitState({
           status:    isFlagged ? 'flagged' : 'success',
           xpGained,
           sessionId,
+          unlockedAchievements: unlockedAchievements ?? [],
         });
         invalidate();
       })

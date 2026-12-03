@@ -1,6 +1,7 @@
 import { pool, withTransaction } from '../../config/database';
 import { issueTokenPair }        from '../../utils/jwt';
 import { createError }           from '../../middleware/errorHandler';
+import { persistRefreshToken }   from './auth.service';
 import { getRankForXp }          from '@keystra/shared';
 import type { AuthTokens }       from '@keystra/shared';
 
@@ -32,13 +33,14 @@ export async function findOrCreateOAuthUser(
 
   if (byOAuth.rows.length) {
     const user = byOAuth.rows[0];
-    const tokens = issueTokenPair({
+    const issued = issueTokenPair({
       id: user.id,
       email: user.email,
       username: user.username,
       rank: getRankForXp(user.xp),
     });
-    return { ...tokens, userId: user.id };
+    await persistRefreshToken(user.id, issued.refreshJti, issued.refreshToken, issued.refreshExpiresAt);
+    return { accessToken: issued.accessToken, refreshToken: issued.refreshToken, expiresIn: issued.expiresIn, userId: user.id };
   }
 
   // Reject missing/empty emails so two private-email accounts can never collide on ''
@@ -87,13 +89,14 @@ export async function findOrCreateOAuthUser(
        WHERE id = $4`,
       [provider, oauthId, avatarUrl ?? null, user.id],
     );
-    const tokens = issueTokenPair({
+    const issued = issueTokenPair({
       id: user.id,
       email: emailLower,
       username: user.username,
       rank: getRankForXp(user.xp),
     });
-    return { ...tokens, userId: user.id };
+    await persistRefreshToken(user.id, issued.refreshJti, issued.refreshToken, issued.refreshExpiresAt);
+    return { accessToken: issued.accessToken, refreshToken: issued.refreshToken, expiresIn: issued.expiresIn, userId: user.id };
   }
 
   // 3. Brand-new user — atomic creation with username collision retries
@@ -134,11 +137,12 @@ export async function findOrCreateOAuthUser(
     return { id: created.id, username: finalUsername };
   });
 
-  const tokens = issueTokenPair({
+  const issued = issueTokenPair({
     id: newUser.id,
     email: emailLower,
     username: newUser.username,
     rank: 'bronze',
   });
-  return { ...tokens, userId: newUser.id };
+  await persistRefreshToken(newUser.id, issued.refreshJti, issued.refreshToken, issued.refreshExpiresAt);
+  return { accessToken: issued.accessToken, refreshToken: issued.refreshToken, expiresIn: issued.expiresIn, userId: newUser.id };
 }

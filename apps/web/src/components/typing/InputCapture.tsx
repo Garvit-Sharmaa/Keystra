@@ -9,34 +9,60 @@
  * Paste is blocked server-side by anti-cheat AND client-side here.
  */
 
-import React from 'react';
+import React, { useRef } from 'react';
 
 interface InputCaptureProps {
   inputRef:     React.RefObject<HTMLInputElement>;
   onKeyDown:    (e: React.KeyboardEvent<HTMLInputElement>) => void;
+  onTextInput?: (text: string) => void;
+  onFocusChange?: (focused: boolean) => void;
   disabled?:    boolean;
 }
 
 const InputCapture = React.memo(function InputCapture({
   inputRef,
   onKeyDown,
+  onTextInput,
+  onFocusChange,
   disabled = false,
 }: InputCaptureProps) {
+  const composingRef = useRef(false);
+
   return (
     <input
       ref={inputRef}
       id="typing-input-capture"
       className="typing-input-capture"
       type="text"
-      onKeyDown={onKeyDown}
-      // Block paste — anti-cheat client guard
+      inputMode="text"
+      onKeyDown={(e) => {
+        // Ignore IME composition keys until compositionend commits them
+        if (composingRef.current || e.key === 'Process' || e.key === 'Unidentified') return;
+        onKeyDown(e);
+      }}
+      onCompositionStart={() => { composingRef.current = true; }}
+      onCompositionEnd={(e) => {
+        composingRef.current = false;
+        const text = e.data;
+        if (text && onTextInput) onTextInput(text);
+        if (inputRef.current) inputRef.current.value = '';
+      }}
+      onChange={(e) => {
+        // Mobile soft keyboards & IME fallback when keyDown didn't deliver printable key
+        if (composingRef.current) return;
+        const val = e.target.value;
+        if (val && onTextInput) {
+          onTextInput(val);
+        }
+        e.target.value = '';
+      }}
+      onFocus={() => onFocusChange?.(true)}
+      onBlur={() => onFocusChange?.(false)}
       onPaste={(e) => e.preventDefault()}
       onCopy={(e) => e.preventDefault()}
       onCut={(e) => e.preventDefault()}
       onContextMenu={(e) => e.preventDefault()}
-      // Keep input empty — we track state in engineRef
-      onChange={() => {}}
-      value=""
+      defaultValue=""
       autoComplete="off"
       autoCorrect="off"
       autoCapitalize="off"

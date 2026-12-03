@@ -13,7 +13,6 @@ import { StatCard, XpBar }                         from '@/components/dashboard/
 import WpmChart                                    from '@/components/dashboard/WpmChart';
 import { Keyboard }                                from '@/components/keyboard/Keyboard';
 import { useWeakKeyHeatmap }                       from '@/hooks/useWeakKeyHeatmap';
-import { useKeyboardStore }                        from '@/store/keyboardStore';
 import type { UserRank }                           from '@keystra/shared';
 
 function formatTime(ms: number): string {

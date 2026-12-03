@@ -2,7 +2,14 @@ import crypto from 'crypto';
 import { Router, Request, Response, NextFunction } from 'express';
 import { authRateLimiter } from '../../middleware/rateLimiter';
 import { requireAuth }     from '../../middleware/authMiddleware';
-import { handleRegister, handleLogin, handleRefresh, handleMe } from './auth.controller';
+import {
+  handleRegister,
+  handleLogin,
+  handleRefresh,
+  handleLogout,
+  handleOAuthExchange,
+  handleMe,
+} from './auth.controller';
 import passport, { isGoogleOAuthConfigured, isGitHubOAuthConfigured } from './passport';
 import { handleOAuthCallback } from './oauth.controller';
 import { env } from '../../config/env';
@@ -59,10 +66,12 @@ function validateOAuthState(provider: string) {
   };
 }
 
-router.post('/register', authRateLimiter, handleRegister);
-router.post('/login',    authRateLimiter, handleLogin);
-router.post('/refresh',  authRateLimiter, handleRefresh);
-router.get ('/me',       requireAuth,     handleMe);
+router.post('/register',       authRateLimiter, handleRegister);
+router.post('/login',          authRateLimiter, handleLogin);
+router.post('/refresh',        authRateLimiter, handleRefresh);
+router.post('/logout',         authRateLimiter, handleLogout);
+router.post('/oauth/exchange', authRateLimiter, handleOAuthExchange);
+router.get ('/me',             requireAuth,     handleMe);
 
 router.get(
   '/google',

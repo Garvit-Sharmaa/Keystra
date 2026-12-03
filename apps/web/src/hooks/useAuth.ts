@@ -199,6 +199,10 @@ export function useAuth() {
   }, [setUser, setLoading, router]);
 
   const logout = useCallback(() => {
+    const rt = useUserStore.getState().tokens?.refreshToken;
+    if (rt) {
+      void authApi.logout(rt).catch(() => {});
+    }
     clearGlobalRefreshTimer();
     clearCachedUserData();
     storeLogout();

@@ -190,6 +190,7 @@ export async function submitSession(
         userId,
         Math.round(results.wpm),
         Math.round(results.accuracy),
+        config.timezone,
       );
     } catch (dispatchErr) {
       // Session & XP are already committed — do not return 500 and trigger duplicate client retries

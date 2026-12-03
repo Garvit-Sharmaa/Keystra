@@ -1,10 +1,11 @@
 
 import type { LessonConfig, FilteredWordSet, WordScore } from '@keystra/shared';
 import { buildFilteredWordSet } from './wordFilter';
+import { NUMBER_TOKENS, CAPITALIZED_WORDS, SYMBOL_TOKENS } from '../../data/dictionary';
 
 const DEFAULT_WORD_COUNT        = 25;
 const MIN_WORD_COUNT            = 20;
-const MAX_WORD_COUNT            = 30;
+const MAX_WORD_COUNT            = 50;
 const MAX_CONSECUTIVE_SAME_HAND = 2;    // max same-hand-dominant words in a row
 const MIN_REPEAT_GAP            = 2;    // words between re-use of same word
 
@@ -130,10 +131,12 @@ export function generateSessionText(
     weakKeyChars,
   );
 
-  // Slot allocation per pool
-  const targetSlots = Math.round(wordCount * WEIGHT_TARGET);
-  const weakSlots   = Math.round(wordCount * WEIGHT_WEAK);
-  const fillSlots   = wordCount - targetSlots - weakSlots;
+  // Respect config.targetKeyFrequency when provided
+  const targetWeight = Math.min(0.75, Math.max(0.2, config.targetKeyFrequency ?? WEIGHT_TARGET));
+  const weakWeight   = Math.min(1 - targetWeight, WEIGHT_WEAK);
+  const targetSlots  = Math.round(wordCount * targetWeight);
+  const weakSlots    = Math.round(wordCount * weakWeight);
+  const fillSlots    = Math.max(0, wordCount - targetSlots - weakSlots);
 
   // Bags — weak bag falls back to target if weak pool is empty
   const targetBag = new ShuffleBag(target, fill);
@@ -218,9 +221,35 @@ export function generateSessionText(
     }
   }
 
+  // Enhance specialized lessons (Numbers, Shift Mastery, Advanced Symbols) with real target tokens
+  const isNumberLesson = config.id === 'lesson-11-numbers' || config.targetKeys.some((k) => /^[0-9]$/.test(k));
+  const isShiftLesson  = config.id === 'lesson-12-shift'   || config.targetKeys.some((k) => /^[A-Z]$/.test(k));
+  const isSymbolLesson = config.id === 'lesson-13-symbols' || config.targetKeys.some((k) => /[!@#$%^&*()_+[\]{};:'",.<>/?\\|-]/.test(k) && config.id.includes('symbol'));
+
+  if (isNumberLesson) {
+    const nums = shuffle([...NUMBER_TOKENS]);
+    for (let i = 0; i < result.length; i++) {
+      if (i % 2 === 0) result[i] = nums[i % nums.length]!;
+    }
+  } else if (isShiftLesson) {
+    const caps = shuffle([...CAPITALIZED_WORDS]);
+    for (let i = 0; i < result.length; i++) {
+      if (i % 2 === 0) {
+        result[i] = caps[i % caps.length]!;
+      } else if (result[i] && result[i].length > 0 && i % 3 === 1) {
+        result[i] = result[i][0].toUpperCase() + result[i].slice(1);
+      }
+    }
+  } else if (isSymbolLesson) {
+    const syms = shuffle([...SYMBOL_TOKENS]);
+    for (let i = 0; i < result.length; i++) {
+      if (i % 2 === 0) result[i] = syms[i % syms.length]!;
+    }
+  }
+
   const joined = result.join(' ');
   const targetKeysCovered = config.targetKeys.filter((k) =>
-    joined.includes(k.toLowerCase()),
+    joined.includes(k) || joined.toLowerCase().includes(k.toLowerCase()),
   );
   const weakKeysCovered = weakKeyChars.filter((k) =>
     joined.includes(k.toLowerCase()),

@@ -11,6 +11,7 @@
     "dev": "turbo run dev",
     "build": "turbo run build",
     "lint": "turbo run lint",
+    "test": "npm run test --workspace=apps/api",
     "type-check": "turbo run type-check",
     "dev:web": "turbo run dev --filter=web",
     "dev:api": "turbo run dev --filter=api",

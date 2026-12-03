@@ -1,0 +1,127 @@
+import { Router, Request, Response, NextFunction } from 'express';
+import crypto from 'crypto';
+import { z } from 'zod';
+import { optionalAuth } from '../../middleware/authMiddleware';
+import {
+  createRaceRoom,
+  getRaceRoom,
+  joinRaceRoom,
+  startRaceRoom,
+  updateRaceProgress,
+  subscribeRaceRoom,
+} from './race.service';
+
+const router = Router();
+
+const CreateRoomSchema = z.object({
+  username:  z.string().trim().min(1).max(24).optional(),
+  playerId:  z.string().min(1).max(64).optional(),
+  wordCount: z.number().int().min(15).max(60).optional(),
+});
+
+const JoinRoomSchema = z.object({
+  username: z.string().trim().min(1).max(24).optional(),
+  playerId: z.string().min(1).max(64).optional(),
+});
+
+const ProgressSchema = z.object({
+  playerId: z.string().min(1).max(64).optional(),
+  progress: z.number().min(0).max(100),
+  wpm:      z.number().min(0).max(300),
+  accuracy: z.number().min(0).max(100),
+  finished: z.boolean().optional(),
+});
+
+function resolvePlayer(req: Request, bodyUsername?: string, bodyPlayerId?: string) {
+  const id       = req.user?.sub ?? bodyPlayerId ?? `guest-${crypto.randomBytes(6).toString('hex')}`;
+  const username = req.user?.username ?? bodyUsername ?? `Racer_${id.slice(-4)}`;
+  return { id, username };
+}
+
+router.post('/rooms', optionalAuth, (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const parsed = CreateRoomSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ success: false, error: { message: 'Invalid room options', code: 'VALIDATION_ERROR' } });
+      return;
+    }
+    const host = resolvePlayer(req, parsed.data.username, parsed.data.playerId);
+    const room = createRaceRoom(host, parsed.data.wordCount ?? 30);
+    res.status(201).json({ success: true, data: { room, player: host } });
+  } catch (err) { next(err); }
+});
+
+router.get('/rooms/:code', optionalAuth, (req: Request, res: Response) => {
+  const room = getRaceRoom(req.params.code);
+  if (!room) {
+    res.status(404).json({ success: false, error: { message: 'Race room not found', code: 'ROOM_NOT_FOUND' } });
+    return;
+  }
+  res.json({ success: true, data: { room } });
+});
+
+router.post('/rooms/:code/join', optionalAuth, (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const parsed = JoinRoomSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ success: false, error: { message: 'Invalid join payload', code: 'VALIDATION_ERROR' } });
+      return;
+    }
+    const player = resolvePlayer(req, parsed.data.username, parsed.data.playerId);
+    const room   = joinRaceRoom(req.params.code, player);
+    if (!room) {
+      res.status(404).json({ success: false, error: { message: 'Race room not found', code: 'ROOM_NOT_FOUND' } });
+      return;
+    }
+    res.json({ success: true, data: { room, player } });
+  } catch (err) { next(err); }
+});
+
+router.post('/rooms/:code/start', optionalAuth, (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const playerId = req.user?.sub ?? (typeof req.body?.playerId === 'string' ? req.body.playerId : '');
+    const room = startRaceRoom(req.params.code, playerId);
+    if (!room) {
+      res.status(404).json({ success: false, error: { message: 'Race room not found', code: 'ROOM_NOT_FOUND' } });
+      return;
+    }
+    res.json({ success: true, data: { room } });
+  } catch (err) { next(err); }
+});
+
+router.post('/rooms/:code/progress', optionalAuth, (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const parsed = ProgressSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ success: false, error: { message: 'Invalid progress payload', code: 'VALIDATION_ERROR' } });
+      return;
+    }
+    const playerId = req.user?.sub ?? parsed.data.playerId ?? '';
+    const room = updateRaceProgress(req.params.code, playerId, parsed.data);
+    if (!room) {
+      res.status(404).json({ success: false, error: { message: 'Race room or player not found', code: 'ROOM_NOT_FOUND' } });
+      return;
+    }
+    res.json({ success: true, data: { room } });
+  } catch (err) { next(err); }
+});
+
+router.get('/rooms/:code/stream', (req: Request, res: Response) => {
+  const code = req.params.code;
+  if (!getRaceRoom(code)) {
+    res.status(404).json({ success: false, error: { message: 'Race room not found', code: 'ROOM_NOT_FOUND' } });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  const unsubscribe = subscribeRaceRoom(code, res);
+  req.on('close', () => {
+    unsubscribe?.();
+  });
+});
+
+export default router;

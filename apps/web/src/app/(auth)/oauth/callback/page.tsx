@@ -21,29 +21,20 @@ export default function OAuthCallbackPage() {
   useEffect(() => {
     if (!isHydrated || hasProcessed.current) return;
 
-    const hash   = window.location.hash.substring(1);
-    const params = new URLSearchParams(hash);
+    const queryParams = new URLSearchParams(window.location.search);
+    const code        = queryParams.get('code');
+    const hash        = window.location.hash.substring(1);
+    const hashParams  = new URLSearchParams(hash);
 
-    // Strip tokens from browser URL/history immediately
-    if (window.location.hash) {
+    // Strip code/tokens from browser URL/history immediately
+    if (window.location.search || window.location.hash) {
       window.history.replaceState(null, '', window.location.pathname);
-    }
-
-    const accessToken  = params.get('accessToken');
-    const refreshToken = params.get('refreshToken');
-    const expiresIn    = params.get('expiresIn');
-    const expiresNum   = expiresIn ? parseInt(expiresIn, 10) : NaN;
-
-    if (!accessToken || !refreshToken || !Number.isFinite(expiresNum)) {
-      clearAccessTokenCookie();
-      router.replace('/login?error=InvalidOAuthTokens');
-      return;
     }
 
     hasProcessed.current = true;
 
-    // Verify token via /me BEFORE setting cookie or persisting auth state
-    authApi.me(accessToken).then((profile) => {
+    const completeWithTokens = async (accessToken: string, refreshToken: string, expiresIn: number) => {
+      const profile = await authApi.me(accessToken);
       useAnalyticsStore.getState().invalidate();
       useAnalyticsStore.getState().setWeakKeys([]);
       useAnalyticsStore.setState({ todaySessions: 0, todayXp: 0 });
@@ -60,16 +51,34 @@ export default function OAuthCallbackPage() {
           createdAt: new Date(),
           updatedAt: new Date(),
         },
-        {
-          accessToken,
-          refreshToken,
-          expiresIn: expiresNum,
-        },
+        { accessToken, refreshToken, expiresIn },
       );
-      scheduleGlobalRefresh(expiresNum, refreshToken);
+      scheduleGlobalRefresh(expiresIn, refreshToken);
       router.replace('/dashboard');
-    }).catch((err) => {
-      console.error('Failed to fetch OAuth user profile', err);
+    };
+
+    const run = async () => {
+      if (code) {
+        const exchanged = await authApi.exchangeOAuthCode(code);
+        await completeWithTokens(exchanged.accessToken, exchanged.refreshToken, exchanged.expiresIn);
+        return;
+      }
+
+      // Legacy #hash fallback
+      const accessToken  = hashParams.get('accessToken');
+      const refreshToken = hashParams.get('refreshToken');
+      const expiresIn    = hashParams.get('expiresIn');
+      const expiresNum   = expiresIn ? parseInt(expiresIn, 10) : NaN;
+      if (!accessToken || !refreshToken || !Number.isFinite(expiresNum)) {
+        clearAccessTokenCookie();
+        router.replace('/login?error=InvalidOAuthTokens');
+        return;
+      }
+      await completeWithTokens(accessToken, refreshToken, expiresNum);
+    };
+
+    run().catch((err) => {
+      console.error('Failed to complete OAuth sign-in', err);
       clearAccessTokenCookie();
       router.replace('/login?error=OAuthProfileFetchFailed');
     });

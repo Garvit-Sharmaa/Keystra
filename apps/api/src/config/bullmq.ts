@@ -82,6 +82,7 @@ export interface SessionWebhookPayload {
   userId:    string;
   wpm:       number;
   accuracy:  number;
+  timezone?: string;
 }
 
 /**
@@ -97,13 +98,12 @@ export async function dispatchSessionJobs(
   userId:    string,
   wpm:       number,
   accuracy:  number,
+  timezone?: string,
 ): Promise<void> {
   const roundedWpm      = Math.round(wpm);
   const roundedAccuracy = Math.round(accuracy);
 
   if (!env.PUBLIC_API_URL || !env.QSTASH_TOKEN) {
-    // Local dev fallback: run workers in-process asynchronously so analytics,
-    // weak keys, streaks, and achievements still work without QStash!
     logger.info(
       { sessionId, userId },
       '[Workers] QStash not configured — executing post-session workers in-process',
@@ -111,7 +111,7 @@ export async function dispatchSessionJobs(
     setImmediate(() => {
       Promise.all([
         processAnalytics(sessionId, userId),
-        processStreak(userId),
+        processStreak(userId, timezone),
       ])
         .then(() => processAchievements(userId, roundedWpm, roundedAccuracy))
         .catch((err) => {
@@ -128,6 +128,7 @@ export async function dispatchSessionJobs(
     userId,
     wpm: roundedWpm,
     accuracy: roundedAccuracy,
+    ...(timezone ? { timezone } : {}),
   };
 
   logger.info({ sessionId, userId, webhookUrl }, '[QStash] Dispatching session webhook');

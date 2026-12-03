@@ -3,6 +3,9 @@ export const MASTER_DICTIONARY: readonly string[] = [
   'lag','dash','fall','flag','glad','half','hall','hash','jade','jags','lass',
   'slab','slag','slad','fads','flask','flash','glass','slash','alga','calls',
   'falls','flags','halls','lads','salad','shall','djinn',
+  // Home-row drills covering j and ; for Lesson 1
+  'jad','jaf','jak','jal','jass','fj','jf','aj','ja','sad;','lad;','ask;',
+  'all;','add;','fall;','flask;','dad;','fad;','jalk','jass;','alf;','salk;',
 
   'aide','aids','aisle','ale','alef','alike','dais','dale','dead','deal','deaf',
   'desk','dial','die','dies','dig','dike','dike','dill','ease','edge','eel',
@@ -101,4 +104,30 @@ export const MASTER_DICTIONARY: readonly string[] = [
   'signal','simple','single','situation','social','special','start','status',
   'still','structure','study','subject','support','system','target','toward',
   'travel','under','understand','update','value','various','version','within',
+];
+
+
+export const NUMBER_TOKENS: readonly string[] = [
+  '10', '24', '35', '48', '59', '67', '73', '82', '91', '05',
+  '123', '456', '789', '204', '305', '512', '640', '808', '999', '100',
+  '1984', '2026', '3000', '4096', '5280', '7741', '8192', '9050',
+  '1st', '2nd', '3rd', '4th', '5pm', '8am', '24h', '365d', '99%', 'v2',
+  'port80', 'row4', 'key7', 'set12', 'item9', 'day30', 'rank1', 'top50',
+];
+
+export const CAPITALIZED_WORDS: readonly string[] = [
+  'Alpha', 'Beta', 'Gamma', 'Delta', 'Keystra', 'London', 'Tokyo', 'Paris',
+  'Berlin', 'Sydney', 'Monday', 'Tuesday', 'Friday', 'August', 'October',
+  'Python', 'TypeScript', 'React', 'Next', 'Postgres', 'Linux', 'Quantum',
+  'Matrix', 'Vector', 'System', 'Server', 'Client', 'Module', 'Router',
+  'Engine', 'Master', 'Legend', 'Silver', 'Bronze', 'Diamond', 'Academy',
+  'Practice', 'Keyboard', 'Velocity', 'Precision', 'Focus', 'Rhythm',
+];
+
+export const SYMBOL_TOKENS: readonly string[] = [
+  'fn()', 'a[0]', 'x!=y', 'a+b', 'k:v', '#dev', '100%', '@me', '$99',
+  'a&b', '{ok}', '(x)', 'x<=1', 'a_b', 'c/d', 'i++', 'n-1', 'x==0',
+  '[1,2]', 'a->b', 'err?', 'end;', '"hi"', "'ok'", '~/', '5*8', '2^10',
+  'map()', 'id=42', 'v1.0', 'a|b', '!<0', 'x+=1', 'obj.k', 'arr[i]',
+  '(a+b)', '{x:1}', 'http://', 'user@io', '#ff0', '$HOME', '10/20',
 ];

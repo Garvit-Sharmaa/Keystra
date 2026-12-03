@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef, memo } from 'react';
-import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ChevronLeft, ChevronRight, Zap, Target, TrendingDown,
@@ -11,8 +10,8 @@ import {
 import { useKeyboardStore, selectHeatmapData } from '@/store/keyboardStore';
 import { useUserStore, selectTokens, selectUser } from '@/store/userStore';
 import { useTypingStore, selectStatus } from '@/store/typingStore';
+import { useAnalyticsStore } from '@/store/analyticsStore';
 import { useWeakKeyHeatmap } from '@/hooks/useWeakKeyHeatmap';
-import { analyticsApi } from '@/lib/api';
 
 
 interface WeakKey {
@@ -232,6 +231,20 @@ export default function ForgePanel({
   const user        = useUserStore(selectUser);
   const heatmapData = useKeyboardStore(selectHeatmapData);
   const status      = useTypingStore(selectStatus);
+  const bigramStats = useAnalyticsStore((s) => s.bigramStats);
+
+  const weakBigrams = React.useMemo(() => {
+    return Object.entries(bigramStats)
+      .filter(([, s]) => s.total >= 3)
+      .map(([pair, s]) => ({
+        pair,
+        errorRate:    s.errors / s.total,
+        avgLatencyMs: Math.round(s.totalLatencyMs / s.total),
+        total:        s.total,
+      }))
+      .sort((a, b) => (b.errorRate * 2 + b.avgLatencyMs / 400) - (a.errorRate * 2 + a.avgLatencyMs / 400))
+      .slice(0, 4);
+  }, [bigramStats]);
 
   const { isLoading, error, hasData, refetch } = useWeakKeyHeatmap('accuracy', false);
 
@@ -474,6 +487,41 @@ export default function ForgePanel({
                 </div>
               )}
             </div>
+
+            {weakBigrams.length > 0 && (
+              <>
+                <Divider />
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <SectionLabel>Weak Bigrams</SectionLabel>
+                    <button
+                      type="button"
+                      disabled={isLaunching}
+                      onClick={() => {
+                        const chars = Array.from(new Set(weakBigrams.flatMap((b) => [...b.pair]))).slice(0, 4);
+                        void onLaunchDrill(chars, 'precision');
+                      }}
+                      className="text-[10px] font-mono text-violet-light hover:underline disabled:opacity-40"
+                    >
+                      drill →
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {weakBigrams.map((b) => (
+                      <div
+                        key={b.pair}
+                        className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-surface-2 border border-surface-3 text-[10px] font-mono"
+                      >
+                        <span className="font-bold text-correct">{b.pair}</span>
+                        <span className="text-muted">
+                          {Math.round(b.errorRate * 100)}% · {b.avgLatencyMs}ms
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
 
             <Divider />
 

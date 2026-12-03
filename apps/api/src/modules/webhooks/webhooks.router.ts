@@ -32,6 +32,7 @@ import { logger }                    from '../../utils/logger';
 import { processAnalytics }          from '../../workers/analyticsWorker';
 import { processAchievements }       from '../../workers/achievementWorker';
 import { processStreak }             from '../../workers/streakWorker';
+import { processArchival }           from '../../workers/archivalWorker';
 
 const router = Router();
 
@@ -64,6 +65,7 @@ const SessionWebhookSchema = z.object({
   userId:    z.string().uuid(),
   wpm:       z.number().min(0).max(400),
   accuracy:  z.number().min(0).max(100),
+  timezone:  z.string().max(64).optional(),
 });
 
 router.post('/process-session', async (req: Request, res: Response): Promise<void> => {
@@ -133,7 +135,7 @@ router.post('/process-session', async (req: Request, res: Response): Promise<voi
       return;
     }
 
-    const { sessionId, userId } = parsed.data;
+    const { sessionId, userId, timezone } = parsed.data;
     const wpm      = Math.round(parsed.data.wpm);
     const accuracy = Math.round(parsed.data.accuracy);
 
@@ -142,7 +144,7 @@ router.post('/process-session', async (req: Request, res: Response): Promise<voi
     // Run analytics and streak FIRST so processAchievements reads up-to-date totals & streak_days
     await Promise.all([
       processAnalytics(sessionId, userId),
-      processStreak(userId),
+      processStreak(userId, timezone),
     ]);
     await processAchievements(userId, wpm, accuracy);
 
@@ -152,6 +154,49 @@ router.post('/process-session', async (req: Request, res: Response): Promise<voi
     logger.error({ err }, '[Webhook] Worker execution failed — QStash will retry');
     if (!res.headersSent) {
       res.status(500).json({ success: false, error: 'Processing failed — will retry' });
+    }
+  }
+});
+
+/**
+ * QStash Scheduled Cron Webhook (e.g. `0 2 * * *`) — archives raw keystroke_payload
+ * older than `olderThanDays` (default 30) so typing_sessions stays compact.
+ */
+router.post('/archive-sessions', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const receiver = getReceiver();
+    if (!receiver && env.NODE_ENV === 'production') {
+      res.status(500).json({ success: false, error: 'Webhook signature verification misconfigured' });
+      return;
+    }
+
+    if (receiver) {
+      const signature = req.headers['upstash-signature'];
+      const rawBody   = req.rawBody;
+      if (!signature || typeof signature !== 'string' || !rawBody || !env.PUBLIC_API_URL) {
+        res.status(401).json({ success: false, error: 'Missing or invalid signature' });
+        return;
+      }
+      const baseUrl = env.PUBLIC_API_URL.replace(/\/+$/, '');
+      const isValid = await receiver.verify({
+        body: rawBody.toString(),
+        signature,
+        url: `${baseUrl}/api/webhooks/archive-sessions`,
+      }).catch(() => false);
+      if (!isValid) {
+        res.status(401).json({ success: false, error: 'Invalid signature' });
+        return;
+      }
+    }
+
+    const rawDays = Number(req.body?.olderThanDays ?? 30);
+    const olderThanDays = Number.isFinite(rawDays) && rawDays >= 1 ? Math.floor(rawDays) : 30;
+    await processArchival(olderThanDays);
+    res.status(200).json({ success: true, olderThanDays });
+  } catch (err) {
+    logger.error({ err }, '[Webhook] Archival execution failed');
+    if (!res.headersSent) {
+      res.status(500).json({ success: false, error: 'Archival failed' });
     }
   }
 });

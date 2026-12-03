@@ -81,16 +81,18 @@ export function buildFilteredWordSet(
   const allowedSet  = buildAllowedSet(config);
 
   const passing: string[] = [];
+  const seen = new Set<string>();
   let   totalExamined = 0;
 
   for (const word of dictionary) {
     totalExamined++;
     const lower = word.toLowerCase();
 
-    // Length gate (O(1) check before the character scan)
     if (lower.length < minLen || lower.length > maxLen) continue;
+    if (seen.has(lower)) continue;
 
     if (wordPassesFilter(lower, allowedSet)) {
+      seen.add(lower);
       passing.push(lower);
     }
   }

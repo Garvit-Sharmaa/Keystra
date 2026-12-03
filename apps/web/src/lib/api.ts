@@ -79,24 +79,82 @@ export const authApi = {
       '/api/auth/refresh', { method: 'POST', body: JSON.stringify({ refreshToken }) },
     ),
 
+  logout: (refreshToken?: string) =>
+    apiFetch<{ loggedOut: boolean }>(
+      '/api/auth/logout', { method: 'POST', body: JSON.stringify({ refreshToken }) },
+    ),
+
+  exchangeOAuthCode: (code: string) =>
+    apiFetch<{ accessToken: string; refreshToken: string; expiresIn: number; userId: string }>(
+      '/api/auth/oauth/exchange', { method: 'POST', body: JSON.stringify({ code }) },
+    ),
+
   me: (token: string) =>
     apiFetch<{ sub: string; email: string; username: string; rank: string }>(
       '/api/auth/me', { token },
     ),
 };
 
+export interface SessionHistoryItem {
+  id:            string;
+  wpm:           number;
+  raw_wpm:       number;
+  accuracy:      number | string;
+  consistency:   number | string;
+  duration_ms:   number;
+  mode:          string;
+  language:      string;
+  correct_words: number;
+  word_count:    number;
+  is_flagged:    boolean;
+  completed_at:  string;
+}
+
 /** Sessions */
 export const sessionsApi = {
   submit: (payload: unknown, token: string) =>
-    apiFetch<{ sessionId: string; xpGained: number; isFlagged: boolean }>(
+    apiFetch<{
+      sessionId: string;
+      xpGained: number;
+      isFlagged: boolean;
+      newXp?: number;
+      newLevel?: number;
+      leveledUp?: boolean;
+      newRank?: string;
+      unlockedAchievements?: Array<{ slug: string; xpReward: number }>;
+    }>(
       '/api/sessions', { method: 'POST', body: JSON.stringify(payload), token },
     ),
 
   list: (token: string, limit = 20, offset = 0) =>
-    apiFetch<object[]>(
+    apiFetch<SessionHistoryItem[]>(
       `/api/sessions?limit=${limit}&offset=${offset}`, { token },
     ),
 };
+
+export interface AchievementItem {
+  id:          string;
+  slug:        string;
+  name:        string;
+  description: string;
+  xpReward:    number;
+  condition:   { type: string; threshold: number };
+  unlocked:    boolean;
+  unlockedAt:  string | null;
+}
+
+export interface LeaderboardEntry {
+  position:      number;
+  userId:        string;
+  username:      string;
+  wpm:           number;
+  accuracy:      number;
+  xp:            number;
+  level:         number;
+  tier:          string;
+  totalSessions: number;
+  isCurrentUser: boolean;
+}
 
 /** Analytics */
 export const analyticsApi = {
@@ -105,7 +163,7 @@ export const analyticsApi = {
       stats: {
         totalSessions: number; avgWpm: number; bestWpm: number;
         avgRawWpm: number; avgAccuracy: number; streakDays: number;
-        totalTimeMs: number; xp: number; rank: string;
+        totalTimeMs: number; xp: number; level?: number; rank: string;
       };
       wpmHistory: { sessionIndex: number; wpm: number; accuracy: number; completedAt: string }[];
     }>('/api/analytics/dashboard', { token }),
@@ -114,6 +172,73 @@ export const analyticsApi = {
     apiFetch<{
       keyChar: string; errorRate: number; avgLatencyMs: number; sampleCount: number;
     }[]>('/api/analytics/weak-keys', { token }),
+
+  achievements: (token: string) =>
+    apiFetch<AchievementItem[]>('/api/analytics/achievements', { token }),
+
+  leaderboard: (period: 'all' | 'daily', metric: 'wpm' | 'xp', token?: string) =>
+    apiFetch<{ period: string; metric: string; entries: LeaderboardEntry[] }>(
+      `/api/analytics/leaderboard?period=${period}&metric=${metric}`,
+      token ? { token } : {},
+    ),
+
+  dailyChallenge: () =>
+    apiFetch<{ date: string; challengeId: string; words: string[]; wordCount: number }>(
+      '/api/analytics/daily-challenge',
+    ),
+};
+
+export interface RacePlayerSnapshot {
+  id:            string;
+  username:      string;
+  progress:      number;
+  wpm:           number;
+  accuracy:      number;
+  finished:      boolean;
+  finishOrder?:  number;
+  finishTimeMs?: number;
+}
+
+export interface RaceRoomSnapshot {
+  code:            string;
+  hostId:          string;
+  status:          'waiting' | 'countdown' | 'racing' | 'finished';
+  words:           string[];
+  countdownEndsAt: number | null;
+  startedAt:       number | null;
+  players:         RacePlayerSnapshot[];
+}
+
+export const raceApi = {
+  createRoom: (body: { username?: string; playerId?: string; wordCount?: number }, token?: string) =>
+    apiFetch<{ room: RaceRoomSnapshot; player: { id: string; username: string } }>(
+      '/api/race/rooms',
+      { method: 'POST', body: JSON.stringify(body), ...(token ? { token } : {}) },
+    ),
+
+  joinRoom: (code: string, body: { username?: string; playerId?: string }, token?: string) =>
+    apiFetch<{ room: RaceRoomSnapshot; player: { id: string; username: string } }>(
+      `/api/race/rooms/${encodeURIComponent(code)}/join`,
+      { method: 'POST', body: JSON.stringify(body), ...(token ? { token } : {}) },
+    ),
+
+  startRoom: (code: string, playerId?: string, token?: string) =>
+    apiFetch<{ room: RaceRoomSnapshot }>(
+      `/api/race/rooms/${encodeURIComponent(code)}/start`,
+      { method: 'POST', body: JSON.stringify({ playerId }), ...(token ? { token } : {}) },
+    ),
+
+  updateProgress: (
+    code: string,
+    body: { playerId?: string; progress: number; wpm: number; accuracy: number; finished?: boolean },
+    token?: string,
+  ) =>
+    apiFetch<{ room: RaceRoomSnapshot }>(
+      `/api/race/rooms/${encodeURIComponent(code)}/progress`,
+      { method: 'POST', body: JSON.stringify(body), ...(token ? { token } : {}) },
+    ),
+
+  streamUrl: (code: string) => `${API_BASE}/api/race/rooms/${encodeURIComponent(code)}/stream`,
 };
 
 /** Lessons / Academy */

@@ -1,15 +1,62 @@
-import { pool, withTransaction }      from '../../config/database';
-import { hashPassword, verifyPassword } from '../../utils/crypto';
-import { issueTokenPair }               from '../../utils/jwt';
-import { createError }                  from '../../middleware/errorHandler';
-import { getRankForXp }                 from '@keystra/shared';
-import type { AuthTokens }              from '@keystra/shared';
+import { pool, withTransaction }          from '../../config/database';
+import { hashPassword, verifyPassword }     from '../../utils/crypto';
+import { hashToken, issueTokenPair }        from '../../utils/jwt';
+import { createError }                      from '../../middleware/errorHandler';
+import { getRankForXp }                     from '@keystra/shared';
+import type { AuthTokens }                  from '@keystra/shared';
 
 interface RegisterInput { email: string; username: string; password: string; }
 interface LoginInput    { email: string; password: string; }
 
 // Valid 60-character bcrypt hash used for constant-time rejection when user doesn't exist
 const DUMMY_BCRYPT_HASH = '$2b$12$C6UzMDM.H6dfI/f/IKxGhu6N.8B1Q9g2F6y8J5L2pK1N7r9S4t6u2';
+
+let hasRefreshTokensTableCache: boolean | null = null;
+
+async function hasRefreshTokensTable(): Promise<boolean> {
+  if (hasRefreshTokensTableCache !== null) return hasRefreshTokensTableCache;
+  try {
+    const { rows } = await pool.query<{ exists: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_name = 'refresh_tokens'
+       ) AS exists`,
+    );
+    hasRefreshTokensTableCache = Boolean(rows[0]?.exists);
+  } catch {
+    hasRefreshTokensTableCache = false;
+  }
+  return hasRefreshTokensTableCache;
+}
+
+export async function persistRefreshToken(
+  userId: string,
+  jti: string,
+  refreshToken: string,
+  expiresAt: Date,
+): Promise<void> {
+  if (!(await hasRefreshTokensTable())) return;
+  await pool.query(
+    `INSERT INTO refresh_tokens (jti, user_id, token_hash, expires_at)
+     VALUES ($1, $2, $3, $4)`,
+    [jti, userId, hashToken(refreshToken), expiresAt],
+  );
+}
+
+export async function revokeRefreshToken(jti?: string, rawToken?: string): Promise<void> {
+  if (!(await hasRefreshTokensTable())) return;
+  if (jti) {
+    await pool.query(
+      `UPDATE refresh_tokens SET revoked_at = NOW() WHERE jti = $1 AND revoked_at IS NULL`,
+      [jti],
+    );
+  } else if (rawToken) {
+    await pool.query(
+      `UPDATE refresh_tokens SET revoked_at = NOW() WHERE token_hash = $1 AND revoked_at IS NULL`,
+      [hashToken(rawToken)],
+    );
+  }
+}
 
 export async function registerUser(
   input: RegisterInput,
@@ -46,14 +93,20 @@ export async function registerUser(
       return createdId;
     });
 
-    const tokens = issueTokenPair({
+    const issued = issueTokenPair({
       id:       userId,
       email:    emailLower,
       username: input.username,
       rank:     'bronze',
     });
+    await persistRefreshToken(userId, issued.refreshJti, issued.refreshToken, issued.refreshExpiresAt);
 
-    return { ...tokens, userId };
+    return {
+      accessToken:  issued.accessToken,
+      refreshToken: issued.refreshToken,
+      expiresIn:    issued.expiresIn,
+      userId,
+    };
   } catch (err: any) {
     if (err?.code === '23505') {
       throw createError('Email or username already taken', 409, 'CONFLICT');
@@ -85,17 +138,60 @@ export async function loginUser(input: LoginInput): Promise<AuthTokens & { userI
     throw createError('Invalid email or password', 401, 'INVALID_CREDENTIALS');
   }
 
-  const tokens = issueTokenPair({
+  const issued = issueTokenPair({
     id:       user.id,
     email:    emailLower,
     username: user.username,
     rank:     getRankForXp(user.xp),
   });
+  await persistRefreshToken(user.id, issued.refreshJti, issued.refreshToken, issued.refreshExpiresAt);
 
-  return { ...tokens, userId: user.id };
+  return {
+    accessToken:  issued.accessToken,
+    refreshToken: issued.refreshToken,
+    expiresIn:    issued.expiresIn,
+    userId:       user.id,
+  };
 }
 
-export async function refreshTokens(userId: string): Promise<AuthTokens> {
+export async function refreshTokens(
+  userId: string,
+  rawRefreshToken?: string,
+  jti?: string,
+): Promise<AuthTokens> {
+  // Stateful token rotation & reuse detection when migration 012 is applied
+  if (jti && rawRefreshToken && (await hasRefreshTokensTable())) {
+    const { rows: tokRows } = await pool.query<{
+      user_id: string; token_hash: string; revoked_at: Date | null; expires_at: Date;
+    }>(
+      `SELECT user_id, token_hash, revoked_at, expires_at
+         FROM refresh_tokens
+        WHERE jti = $1
+        LIMIT 1`,
+      [jti],
+    );
+
+    const record = tokRows[0];
+    if (!record || record.user_id !== userId || record.token_hash !== hashToken(rawRefreshToken)) {
+      throw createError('Invalid refresh token', 401, 'INVALID_REFRESH');
+    }
+
+    if (record.revoked_at) {
+      // Reuse of an already-rotated token → revoke all active tokens for this user
+      await pool.query(
+        'UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL',
+        [userId],
+      );
+      throw createError('Refresh token reuse detected — please sign in again', 401, 'TOKEN_REUSE_DETECTED');
+    }
+
+    if (record.expires_at.getTime() <= Date.now()) {
+      throw createError('Refresh token expired', 401, 'INVALID_REFRESH');
+    }
+
+    await revokeRefreshToken(jti);
+  }
+
   const { rows } = await pool.query<{
     id: string; email: string; username: string; xp: number;
   }>(
@@ -108,10 +204,17 @@ export async function refreshTokens(userId: string): Promise<AuthTokens> {
   if (!rows.length) throw createError('User not found', 404, 'NOT_FOUND');
 
   const user = rows[0];
-  return issueTokenPair({
+  const issued = issueTokenPair({
     id:       user.id,
     email:    user.email,
     username: user.username,
     rank:     getRankForXp(user.xp),
   });
+  await persistRefreshToken(user.id, issued.refreshJti, issued.refreshToken, issued.refreshExpiresAt);
+
+  return {
+    accessToken:  issued.accessToken,
+    refreshToken: issued.refreshToken,
+    expiresIn:    issued.expiresIn,
+  };
 }

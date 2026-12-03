@@ -1,5 +1,5 @@
 
-import type { FingerName, Hand } from './Keyboard';
+import type { FingerName } from './Keyboard';
 
 
 /** Difficulty tier for curriculum sequencing */

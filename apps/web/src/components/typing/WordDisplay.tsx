@@ -8,15 +8,24 @@
  */
 
 import React from 'react';
+import type { CaretStyle, TypingFontSize } from '@/store/settingsStore';
 
 interface WordDisplayProps {
-  words:     string[];
-  charRefs:  React.MutableRefObject<(HTMLSpanElement | null)[][]>;
-  wordRefs:  React.MutableRefObject<(HTMLSpanElement | null)[]>;
-  caretRef:  React.MutableRefObject<HTMLDivElement | null>;
-  wrapperRef: React.MutableRefObject<HTMLDivElement | null>;
+  words:          string[];
+  charRefs:       React.MutableRefObject<(HTMLSpanElement | null)[][]>;
+  wordRefs:       React.MutableRefObject<(HTMLSpanElement | null)[]>;
+  caretRef:       React.MutableRefObject<HTMLDivElement | null>;
+  wrapperRef:     React.MutableRefObject<HTMLDivElement | null>;
   onWrapperClick: () => void;
+  caretStyle?:    CaretStyle;
+  fontSize?:      TypingFontSize;
 }
+
+const FONT_SIZE_CLASS: Record<TypingFontSize, string> = {
+  sm: 'text-base',
+  md: 'text-xl',
+  lg: 'text-2xl',
+};
 
 const WordDisplay = React.memo(
   function WordDisplay({
@@ -26,14 +35,13 @@ const WordDisplay = React.memo(
     caretRef,
     wrapperRef,
     onWrapperClick,
+    caretStyle = 'line',
+    fontSize = 'md',
   }: WordDisplayProps) {
-    // Pre-allocate the ref arrays on every word list change
-    // (words only change on session init, so this is safe)
     charRefs.current = words.map(() => []);
     wordRefs.current = new Array(words.length).fill(null);
 
     return (
-      /* Scrollable 3-row window — overflow hidden, JS scrolls via scrollTop */
       <div
         ref={wrapperRef}
         className="words-wrapper"
@@ -43,10 +51,14 @@ const WordDisplay = React.memo(
         aria-multiline="true"
       >
         {/* Animated caret — positioned absolutely inside this container */}
-        <div ref={caretRef} className="typing-caret" aria-hidden="true" />
+        <div
+          ref={caretRef}
+          className={`typing-caret caret-${caretStyle}`}
+          aria-hidden="true"
+        />
 
         {/* Words flex-wrap container */}
-        <div className="words-container" id="words-container">
+        <div className={`words-container ${FONT_SIZE_CLASS[fontSize]}`} id="words-container">
           {words.map((word, wIdx) => (
             <span
               key={`${wIdx}-${word}`}

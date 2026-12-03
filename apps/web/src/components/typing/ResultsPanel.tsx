@@ -20,9 +20,10 @@
 import React from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { motion, AnimatePresence }    from 'framer-motion';
-import { RotateCcw, ChevronRight, GraduationCap, BarChart2, CheckCircle2, XCircle } from 'lucide-react';
+import { RotateCcw, ChevronRight, GraduationCap, BarChart2, CheckCircle2, XCircle, Trophy, Target } from 'lucide-react';
 import { useTypingStore, selectResults, selectSubmitState } from '@/store/typingStore';
 import { useUserStore, selectIsAuthed } from '@/store/userStore';
+import { SessionResultsChart } from './SessionResultsChart';
 
 function sanitizeInternalRoute(route: string | null): string | null {
   if (!route) return null;
@@ -108,8 +109,10 @@ function PassFailBanner({ passed, reqWpm, reqAcc }: {
 
 const ResultsPanel = React.memo(function ResultsPanel({
   onRestart,
+  onPracticeMissed,
 }: {
   onRestart: () => void;
+  onPracticeMissed?: (words: string[]) => void;
 }) {
   const results      = useTypingStore(selectResults);
   const submitState  = useTypingStore(selectSubmitState);
@@ -156,6 +159,25 @@ const ResultsPanel = React.memo(function ResultsPanel({
         )}
       </AnimatePresence>
 
+      {/* Achievement Unlock Toast Banner */}
+      {submitState.unlockedAchievements && submitState.unlockedAchievements.length > 0 && (
+        <motion.div
+          initial={{ opacity: 0, y: -8, scale: 0.96 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          className="flex flex-wrap items-center justify-center gap-2 px-4 py-2 rounded-xl
+                     bg-amber-500/15 border border-amber-500/35 text-amber-600 dark:text-amber-300
+                     text-xs font-mono font-semibold"
+        >
+          <Trophy size={14} strokeWidth={2.2} />
+          <span>Unlocked:</span>
+          {submitState.unlockedAchievements.map((a) => (
+            <span key={a.slug} className="px-2 py-0.5 rounded-md bg-amber-500/20">
+              {a.slug.replace(/_/g, ' ')} (+{a.xpReward} XP)
+            </span>
+          ))}
+        </motion.div>
+      )}
+
       <div className="flex items-center justify-center gap-12">
         <StatBlock label="WPM"    value={wpm}             />
         <div className="w-px h-12 bg-surface-3" />
@@ -163,6 +185,23 @@ const ResultsPanel = React.memo(function ResultsPanel({
         <div className="w-px h-12 bg-surface-3" />
         <StatBlock label="ACC"    value={`${accuracy}%`} />
       </div>
+
+      {/* Per-second WPM & Error Timeline Chart */}
+      <SessionResultsChart events={results.keystrokeEvents} />
+
+      {/* Practice Missed Words 1-click button */}
+      {!isAcademy && onPracticeMissed && results.missedWords && results.missedWords.length > 0 && (
+        <button
+          type="button"
+          onClick={() => onPracticeMissed(results.missedWords!)}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-incorrect/30
+                     bg-incorrect/10 hover:bg-incorrect/20 text-incorrect text-xs font-mono font-medium
+                     transition-colors"
+        >
+          <Target size={13} />
+          Practice {results.missedWords.length} Missed {results.missedWords.length === 1 ? 'Word' : 'Words'}
+        </button>
+      )}
 
       {topErrors.length > 0 && (
         <div className="flex flex-col items-center gap-2 w-full max-w-sm">

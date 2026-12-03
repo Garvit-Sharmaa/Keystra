@@ -91,3 +91,173 @@ export async function getWeakKeys(userId: string) {
     sampleCount:   r.sample_count,
   }));
 }
+
+export async function getUserAchievements(userId: string) {
+  const { rows } = await pool.query<{
+    id: string;
+    slug: string;
+    name: string;
+    description: string;
+    xp_reward: number;
+    condition_json: { type: string; threshold: number };
+    unlocked_at: Date | null;
+  }>(
+    `SELECT a.id, a.slug, a.name, a.description, a.xp_reward, a.condition_json,
+            ua.unlocked_at
+       FROM achievements a
+  LEFT JOIN user_achievements ua
+         ON ua.achievement_id = a.id AND ua.user_id = $1
+   ORDER BY (ua.unlocked_at IS NULL) ASC, a.xp_reward ASC, a.slug ASC`,
+    [userId],
+  );
+
+  return rows.map((r) => ({
+    id:          r.id,
+    slug:        r.slug,
+    name:        r.name,
+    description: r.description,
+    xpReward:    r.xp_reward,
+    condition:   r.condition_json,
+    unlocked:    r.unlocked_at !== null,
+    unlockedAt:  r.unlocked_at ? r.unlocked_at.toISOString() : null,
+  }));
+}
+
+export async function getLeaderboard(
+  period: 'all' | 'daily',
+  metric: 'wpm' | 'xp',
+  currentUserId?: string,
+) {
+  if (metric === 'xp') {
+    const { rows } = await pool.query<{
+      user_id: string; username: string; xp: number; level: number;
+      best_wpm: number; avg_accuracy: string; total_sessions: number;
+    }>(
+      `SELECT u.id AS user_id, u.username, COALESCE(u.xp, 0) AS xp, COALESCE(u.level, 1) AS level,
+              COALESCE(us.best_wpm, 0) AS best_wpm,
+              COALESCE(us.avg_accuracy, 0) AS avg_accuracy,
+              COALESCE(us.total_sessions, 0) AS total_sessions
+         FROM users u
+    LEFT JOIN user_statistics us ON us.user_id = u.id
+        WHERE u.is_active = true
+     ORDER BY u.xp DESC, COALESCE(us.best_wpm, 0) DESC
+        LIMIT 50`,
+    );
+
+    return rows.map((r, idx) => ({
+      position:      idx + 1,
+      userId:        r.user_id,
+      username:      r.username,
+      wpm:           Number(r.best_wpm ?? 0),
+      accuracy:      Math.round(Number(r.avg_accuracy ?? 0)),
+      xp:            Number(r.xp ?? 0),
+      level:         Number(r.level ?? 1),
+      tier:          getRankForXp(Number(r.xp ?? 0)),
+      totalSessions: Number(r.total_sessions ?? 0),
+      isCurrentUser: Boolean(currentUserId && r.user_id === currentUserId),
+    }));
+  }
+
+  if (period === 'daily') {
+    const { rows } = await pool.query<{
+      user_id: string; username: string; wpm: number; accuracy: string; xp: number; level: number;
+    }>(
+      `SELECT DISTINCT ON (ts.user_id)
+              ts.user_id, u.username, ts.wpm, ts.accuracy,
+              COALESCE(u.xp, 0) AS xp, COALESCE(u.level, 1) AS level
+         FROM typing_sessions ts
+         JOIN users u ON u.id = ts.user_id
+        WHERE ts.is_flagged = false
+          AND u.is_active = true
+          AND ts.completed_at >= CURRENT_DATE
+     ORDER BY ts.user_id, ts.wpm DESC, ts.accuracy DESC`,
+    );
+
+    return rows
+      .sort((a, b) => Number(b.wpm) - Number(a.wpm) || Number(b.accuracy) - Number(a.accuracy))
+      .slice(0, 50)
+      .map((r, idx) => ({
+        position:      idx + 1,
+        userId:        r.user_id,
+        username:      r.username,
+        wpm:           Number(r.wpm),
+        accuracy:      Math.round(Number(r.accuracy)),
+        xp:            Number(r.xp ?? 0),
+        level:         Number(r.level ?? 1),
+        tier:          getRankForXp(Number(r.xp ?? 0)),
+        totalSessions: 1,
+        isCurrentUser: Boolean(currentUserId && r.user_id === currentUserId),
+      }));
+  }
+
+  // All-time WPM leaderboard
+  const { rows } = await pool.query<{
+    user_id: string; username: string; best_wpm: number; avg_accuracy: string;
+    xp: number; level: number; total_sessions: number;
+  }>(
+    `SELECT u.id AS user_id, u.username, us.best_wpm, us.avg_accuracy,
+            COALESCE(u.xp, 0) AS xp, COALESCE(u.level, 1) AS level,
+            us.total_sessions
+       FROM user_statistics us
+       JOIN users u ON u.id = us.user_id
+      WHERE u.is_active = true AND us.best_wpm > 0
+   ORDER BY us.best_wpm DESC, us.avg_accuracy DESC
+      LIMIT 50`,
+  );
+
+  return rows.map((r, idx) => ({
+    position:      idx + 1,
+    userId:        r.user_id,
+    username:      r.username,
+    wpm:           Number(r.best_wpm),
+    accuracy:      Math.round(Number(r.avg_accuracy)),
+    xp:            Number(r.xp ?? 0),
+    level:         Number(r.level ?? 1),
+    tier:          getRankForXp(Number(r.xp ?? 0)),
+    totalSessions: Number(r.total_sessions),
+    isCurrentUser: Boolean(currentUserId && r.user_id === currentUserId),
+  }));
+}
+
+const DAILY_POOL = [
+  'velocity', 'rhythm', 'precision', 'keyboard', 'focus', 'pattern', 'motion', 'fluent',
+  'cascade', 'balance', 'horizon', 'signal', 'vector', 'method', 'system', 'crystal',
+  'anchor', 'bridge', 'sprint', 'steady', 'stride', 'pulse', 'craft', 'spark', 'clarity',
+  'matrix', 'cipher', 'tempo', 'cadence', 'stream', 'voyage', 'summit', 'zenith', 'orbit',
+  'kinetic', 'reflex', 'neural', 'syntax', 'logic', 'render', 'module', 'engine', 'buffer',
+  'memory', 'thread', 'packet', 'stream', 'deploy', 'kernel', 'script', 'cursor', 'layout',
+];
+
+function seededRandom(seed: number) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function getDailyChallenge(dateStr?: string) {
+  const date = dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)
+    ? dateStr
+    : new Date().toISOString().slice(0, 10);
+
+  let hash = 2166136261;
+  for (let i = 0; i < date.length; i++) {
+    hash ^= date.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const rng = seededRandom(hash);
+  const words: string[] = [];
+  for (let i = 0; i < 35; i++) {
+    words.push(DAILY_POOL[Math.floor(rng() * DAILY_POOL.length)]!);
+  }
+
+  return {
+    date,
+    challengeId: `daily-${date}`,
+    words,
+    wordCount: words.length,
+  };
+}

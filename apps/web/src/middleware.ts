@@ -12,7 +12,7 @@ import type { NextRequest } from 'next/server';
  * Public / Guest-enabled routes: /, /practice, /learn, /dashboard, /login, /register
  */
 
-const PROTECTED_PATHS = ['/profile', '/settings', '/achievements', '/leaderboard'];
+const PROTECTED_PATHS = ['/profile', '/achievements'];
 const AUTH_PATHS = ['/login', '/register'];
 
 export function middleware(request: NextRequest) {

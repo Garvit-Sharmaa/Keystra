@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { Volume2, VolumeX } from 'lucide-react';
 import { useTypingStore, selectStatus, selectWords, selectLiveStats,
          selectConfig, selectSessionKey } from '@/store/typingStore';
+import { useSettingsStore, type SoundPack } from '@/store/settingsStore';
 import { useTypingEngine } from '@/hooks/useTypingEngine';
 import { useSessionSubmit } from '@/hooks/useSessionSubmit';
 import { useKeyboardBridge } from '@/hooks/useKeyboardBridge';
@@ -15,6 +17,8 @@ import SessionTimer  from './SessionTimer';
 import ResultsPanel  from './ResultsPanel';
 import LiveKeyboard  from './LiveKeyboard';
 import { TIME_MODE_OPTIONS, WORDS_MODE_OPTIONS } from '@keystra/shared';
+
+const SOUND_ORDER: SoundPack[] = ['off', 'thock', 'clicky', 'soft'];
 
 const StatsBar = React.memo(function StatsBar() {
   const { wpm, accuracy } = useTypingStore(selectLiveStats);
@@ -32,29 +36,44 @@ const StatsBar = React.memo(function StatsBar() {
   );
 });
 
+type PracticeTab = 'time' | 'words' | 'quote' | 'code' | 'daily' | 'custom';
+
 const ConfigBar = React.memo(function ConfigBar({
-  onModeChange,
+  activeTab,
+  onTabChange,
   onDurationChange,
   onWordCountChange,
+  onTogglePunct,
+  onToggleNumbers,
 }: {
-  onModeChange:      (mode: 'time' | 'words') => void;
-  onDurationChange:  (s: number)              => void;
-  onWordCountChange: (n: number)              => void;
+  activeTab:         PracticeTab;
+  onTabChange:       (tab: PracticeTab) => void;
+  onDurationChange:  (s: number)        => void;
+  onWordCountChange: (n: number)        => void;
+  onTogglePunct:     ()                 => void;
+  onToggleNumbers:   ()                 => void;
 }) {
-  const config   = useTypingStore(selectConfig);
-  const status   = useTypingStore(selectStatus);
-  const disabled = status !== 'idle';
+  const config       = useTypingStore(selectConfig);
+  const status       = useTypingStore(selectStatus);
+  const soundPack    = useSettingsStore((s) => s.soundPack);
+  const setSoundPack = useSettingsStore((s) => s.setSoundPack);
+  const disabled     = status !== 'idle';
+
+  const cycleSound = () => {
+    const idx = SOUND_ORDER.indexOf(soundPack);
+    setSoundPack(SOUND_ORDER[(idx + 1) % SOUND_ORDER.length]!);
+  };
 
   return (
-    <div className="flex items-center justify-center gap-2 text-sm font-mono select-none">
-      {/* Mode toggle */}
-      {(['time', 'words'] as const).map((m) => (
+    <div className="flex flex-wrap items-center justify-center gap-1.5 text-xs font-mono select-none">
+      {/* Mode tabs */}
+      {(['time', 'words', 'quote', 'code', 'daily', 'custom'] as const).map((m) => (
         <button
           key={m}
           id={`mode-${m}`}
-          onClick={() => !disabled && onModeChange(m)}
-          className={`px-3 py-1.5 rounded-lg transition-all duration-150 ${
-            config.mode === m
+          onClick={() => !disabled && onTabChange(m)}
+          className={`px-2.5 py-1.5 rounded-lg transition-all duration-150 ${
+            activeTab === m
               ? 'bg-violet/20 text-violet-light border border-violet/30'
               : 'text-untyped hover:text-muted border border-transparent'
           } ${disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}
@@ -63,16 +82,44 @@ const ConfigBar = React.memo(function ConfigBar({
         </button>
       ))}
 
-      <div className="w-px h-4 bg-surface-3 mx-1" />
+      {(activeTab === 'time' || activeTab === 'words') && (
+        <>
+          <div className="w-px h-4 bg-surface-3 mx-1" />
+          <button
+            type="button"
+            onClick={() => !disabled && onTogglePunct()}
+            className={`px-2 py-1.5 rounded-lg border transition-all duration-150 ${
+              config.punctuation
+                ? 'bg-violet/15 text-violet-light border-violet/30'
+                : 'text-untyped hover:text-muted border-transparent'
+            } ${disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}
+            title="Toggle punctuation"
+          >
+            @ punct
+          </button>
+          <button
+            type="button"
+            onClick={() => !disabled && onToggleNumbers()}
+            className={`px-2 py-1.5 rounded-lg border transition-all duration-150 ${
+              config.numbers
+                ? 'bg-violet/15 text-violet-light border-violet/30'
+                : 'text-untyped hover:text-muted border-transparent'
+            } ${disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}
+            title="Toggle numbers"
+          >
+            # nums
+          </button>
+          <div className="w-px h-4 bg-surface-3 mx-1" />
+        </>
+      )}
 
-      {/* Duration options (time mode) */}
-      {config.mode === 'time' &&
+      {activeTab === 'time' &&
         TIME_MODE_OPTIONS.map((s) => (
           <button
             key={s}
             id={`duration-${s}`}
             onClick={() => !disabled && onDurationChange(s)}
-            className={`px-3 py-1.5 rounded-lg transition-all duration-150 ${
+            className={`px-2.5 py-1.5 rounded-lg transition-all duration-150 ${
               config.duration === s
                 ? 'bg-violet/20 text-violet-light border border-violet/30'
                 : 'text-untyped hover:text-muted border border-transparent'
@@ -82,14 +129,13 @@ const ConfigBar = React.memo(function ConfigBar({
           </button>
         ))}
 
-      {/* Word count options (words mode) */}
-      {config.mode === 'words' &&
+      {activeTab === 'words' &&
         WORDS_MODE_OPTIONS.map((n) => (
           <button
             key={n}
             id={`wordcount-${n}`}
             onClick={() => !disabled && onWordCountChange(n)}
-            className={`px-3 py-1.5 rounded-lg transition-all duration-150 ${
+            className={`px-2.5 py-1.5 rounded-lg transition-all duration-150 ${
               config.wordCount === n
                 ? 'bg-violet/20 text-violet-light border border-violet/30'
                 : 'text-untyped hover:text-muted border border-transparent'
@@ -98,6 +144,18 @@ const ConfigBar = React.memo(function ConfigBar({
             {n}
           </button>
         ))}
+
+      <div className="w-px h-4 bg-surface-3 mx-1" />
+      <button
+        type="button"
+        onClick={cycleSound}
+        className="flex items-center gap-1 px-2 py-1.5 rounded-lg border border-transparent
+                   text-untyped hover:text-violet-light hover:border-surface-3 transition-colors"
+        title={`Switch sound: ${soundPack} (click to cycle)`}
+      >
+        {soundPack === 'off' ? <VolumeX size={13} /> : <Volume2 size={13} className="text-violet-light" />}
+        <span>{soundPack}</span>
+      </button>
     </div>
   );
 });
@@ -158,15 +216,22 @@ export default function TypingArena({ lessonId }: { lessonId?: string }) {
   const initSession = useTypingStore((s) => s.initSession);
   const tokens      = useUserStore(selectTokens);
 
-  // Tracks whether we are awaiting a lesson regeneration (Tab restart in lesson mode)
   const [isRegenerating, setIsRegenerating] = useState(false);
+  const [isInputFocused, setIsInputFocused] = useState(true);
+  const [showCustomBox,  setShowCustomBox]  = useState(false);
+  const [customDraft,    setCustomDraft]    = useState('');
+
+  const caretStyle       = useSettingsStore((s) => s.caretStyle);
+  const fontSize         = useSettingsStore((s) => s.fontSize);
+  const showLiveWpm      = useSettingsStore((s) => s.showLiveWpm);
+  const showLiveKeyboard = useSettingsStore((s) => s.showLiveKeyboard);
 
   useSessionSubmit();
   useKeyboardBridge();
 
   const {
     charRefs, wordRefs, caretRef, wrapperRef, inputRef,
-    handleWrapperClick, handleKeyDown, startNewSession,
+    handleWrapperClick, handleKeyDown, handleTextInput, startNewSession,
   } = useTypingEngine();
 
   const regenerateLesson = useCallback(async () => {
@@ -233,45 +298,143 @@ export default function TypingArena({ lessonId }: { lessonId?: string }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleRestart, inputRef]);
 
-  const handleModeChange = useCallback((mode: 'time' | 'words') => {
-    setConfig({ mode, lessonId: undefined });
+  const activeTab: PracticeTab =
+    config.practiceKind === 'quote'  ? 'quote'  :
+    config.practiceKind === 'code'   ? 'code'   :
+    config.practiceKind === 'daily'  ? 'daily'  :
+    config.practiceKind === 'custom' ? 'custom' :
+    config.mode === 'words'          ? 'words'  : 'time';
+
+  const handleTabChange = useCallback((tab: PracticeTab) => {
+    if (tab === 'custom') {
+      setShowCustomBox(true);
+      return;
+    }
+    setShowCustomBox(false);
+    if (tab === 'time') {
+      setConfig({ mode: 'time', duration: config.duration || 60, practiceKind: 'standard', lessonId: undefined });
+    } else if (tab === 'words') {
+      setConfig({ mode: 'words', duration: 0, practiceKind: 'standard', lessonId: undefined });
+    } else if (tab === 'quote') {
+      setConfig({ mode: 'quote', duration: 0, practiceKind: 'quote', lessonId: undefined });
+    } else if (tab === 'code') {
+      setConfig({ mode: 'quote', duration: 0, practiceKind: 'code', lessonId: undefined });
+    } else if (tab === 'daily') {
+      setConfig({ mode: 'words', duration: 0, practiceKind: 'daily', lessonId: undefined });
+    }
     startNewSession();
-  }, [setConfig, startNewSession]);
+  }, [config.duration, setConfig, startNewSession]);
+
+  const handleApplyCustomText = useCallback(() => {
+    const tokensList = customDraft.trim().split(/\s+/).filter(Boolean).slice(0, 300);
+    if (tokensList.length < 3) return;
+    initSession(
+      {
+        mode: 'words',
+        duration: 0,
+        wordCount: tokensList.length,
+        language: 'english',
+        practiceKind: 'custom',
+        lessonId: undefined,
+      },
+      tokensList,
+    );
+    setShowCustomBox(false);
+  }, [customDraft, initSession]);
 
   const handleDurationChange = useCallback((duration: number) => {
-    setConfig({ duration, lessonId: undefined });
+    setConfig({ mode: 'time', duration, practiceKind: 'standard', lessonId: undefined });
     startNewSession();
   }, [setConfig, startNewSession]);
 
   const handleWordCountChange = useCallback((wordCount: number) => {
-    setConfig({ wordCount, lessonId: undefined });
+    setConfig({ mode: 'words', wordCount, practiceKind: 'standard', lessonId: undefined });
     startNewSession();
   }, [setConfig, startNewSession]);
+
+  const handleTogglePunct = useCallback(() => {
+    setConfig({ punctuation: !useTypingStore.getState().config.punctuation, lessonId: undefined });
+    startNewSession();
+  }, [setConfig, startNewSession]);
+
+  const handleToggleNumbers = useCallback(() => {
+    setConfig({ numbers: !useTypingStore.getState().config.numbers, lessonId: undefined });
+    startNewSession();
+  }, [setConfig, startNewSession]);
+
+  const handlePracticeMissedWords = useCallback((missed: string[]) => {
+    if (!missed.length) return;
+    const repeated: string[] = [];
+    while (repeated.length < Math.max(15, missed.length * 3)) {
+      repeated.push(missed[repeated.length % missed.length]!);
+    }
+    initSession(
+      {
+        mode: 'words',
+        duration: 0,
+        wordCount: repeated.length,
+        language: 'english',
+        practiceKind: 'custom',
+        lessonId: undefined,
+      },
+      repeated,
+    );
+  }, [initSession]);
 
   return (
     <div
       id="typing-arena"
-      className="relative flex flex-col items-center gap-8 w-full max-w-3xl mx-auto px-4 py-8"
+      className="relative flex flex-col items-center gap-6 w-full max-w-3xl mx-auto px-4 py-6"
     >
-      {/* Bug 2 — conditional header row */}
       {isLesson ? (
-        // Lesson mode: breadcrumb with back link, no toggles
         <LessonBreadcrumb
           lessonId={lessonId!}
           isRegenerating={isRegenerating}
         />
       ) : (
-        // Practice mode: standard config toggles
         <ConfigBar
-          onModeChange={handleModeChange}
+          activeTab={activeTab}
+          onTabChange={handleTabChange}
           onDurationChange={handleDurationChange}
           onWordCountChange={handleWordCountChange}
+          onTogglePunct={handleTogglePunct}
+          onToggleNumbers={handleToggleNumbers}
         />
+      )}
+
+      {/* Inline custom text box */}
+      {showCustomBox && !isLesson && (
+        <div className="w-full bg-surface-1 border border-surface-3 rounded-xl p-4 flex flex-col gap-3 shadow-card">
+          <textarea
+            value={customDraft}
+            onChange={(e) => setCustomDraft(e.target.value)}
+            rows={3}
+            placeholder="Paste or type at least 3 words to practice custom text…"
+            className="w-full rounded-lg bg-surface border border-surface-3 p-2.5 text-sm font-mono text-correct focus:outline-none focus:border-violet"
+          />
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowCustomBox(false)}
+              className="px-3 py-1.5 rounded-lg text-xs font-mono text-muted hover:text-correct"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={customDraft.trim().split(/\s+/).filter(Boolean).length < 3}
+              onClick={handleApplyCustomText}
+              className="px-4 py-1.5 rounded-lg bg-violet text-white text-xs font-mono font-semibold disabled:opacity-40"
+            >
+              Start Custom Drill
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Stats + Timer */}
       <div className="flex items-center justify-between w-full">
-        <StatsBar />
+        {showLiveWpm ? <StatsBar /> : <div className="h-16" />}
         <div className="flex flex-col items-center">
           <SessionTimer />
           <span className="stat-label">
@@ -284,45 +447,66 @@ export default function TypingArena({ lessonId }: { lessonId?: string }) {
         </div>
       </div>
 
-      {/* Typing area — relative wrapper for caret positioning only */}
+      {/* Typing area — relative wrapper for caret positioning + focus-lost overlay */}
       <div className="relative w-full">
-        {/* Word display + caret */}
         <WordDisplay
-          key={sessionKey}
+          key={`${sessionKey}-${caretStyle}-${fontSize}`}
           words={words}
           charRefs={charRefs}
           wordRefs={wordRefs}
           caretRef={caretRef}
           wrapperRef={wrapperRef}
           onWrapperClick={handleWrapperClick}
+          caretStyle={caretStyle}
+          fontSize={fontSize}
         />
+
+        {/* Focus-lost frosted overlay */}
+        {!isInputFocused && status !== 'finished' && !showCustomBox && (
+          <button
+            type="button"
+            onClick={handleWrapperClick}
+            className="absolute inset-0 z-10 flex items-center justify-center rounded-xl
+                       bg-surface/70 backdrop-blur-[2px] border border-surface-3/60
+                       text-xs font-mono text-muted hover:text-correct transition-colors cursor-pointer"
+          >
+            Click here to focus &amp; resume typing
+          </button>
+        )}
       </div>
 
       {/* Results overlay — covers the full arena */}
       {status === 'finished' && (
-        <ResultsPanel onRestart={handleRestart} />
+        <ResultsPanel
+          onRestart={handleRestart}
+          onPracticeMissed={handlePracticeMissedWords}
+        />
       )}
 
-      {/* Hidden input */}
+      {/* Hidden input (desktop + mobile/IME fallback) */}
       <InputCapture
         inputRef={inputRef as React.RefObject<HTMLInputElement>}
         onKeyDown={handleKeyDown}
-        disabled={status === 'finished'}
+        onTextInput={handleTextInput}
+        onFocusChange={setIsInputFocused}
+        disabled={status === 'finished' || showCustomBox}
       />
 
-      {/* Visual Live Keyboard: keeps arena height stable so ResultsPanel overlay never clips */}
-      <div
-        className={`w-full transition-opacity duration-300 ${
-          status === 'finished'
-            ? 'opacity-0 pointer-events-none select-none'
-            : 'opacity-100'
-        }`}
-      >
-        <LiveKeyboard
-          mode={isLesson ? 'lesson' : 'practice'}
-          allowedKeys={isLesson ? (config.allowedKeys ?? []) : []}
-        />
-      </div>
+      {/* Visual Live Keyboard */}
+      {showLiveKeyboard && (
+        <div
+          className={`w-full transition-opacity duration-300 ${
+            status === 'finished'
+              ? 'opacity-0 pointer-events-none select-none'
+              : 'opacity-100'
+          }`}
+        >
+          <LiveKeyboard
+            mode={isLesson ? 'lesson' : 'practice'}
+            allowedKeys={isLesson ? (config.allowedKeys ?? []) : []}
+          />
+        </div>
+      )}
 
       {/* Footer hint */}
       <p className="text-untyped text-xs font-mono">
