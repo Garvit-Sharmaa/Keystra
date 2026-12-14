@@ -1,11 +1,11 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import crypto from 'crypto';
 import { z } from 'zod';
 import { optionalAuth } from '../../middleware/authMiddleware';
+import { raceCreateLimiter } from '../../middleware/rateLimiter';
 import {
-  createRaceRoom,
+  createRaceRoomWithAuth,
   getRaceRoom,
-  joinRaceRoom,
+  joinRaceRoomWithAuth,
   startRaceRoom,
   updateRaceProgress,
   subscribeRaceRoom,
@@ -15,7 +15,6 @@ const router = Router();
 
 const CreateRoomSchema = z.object({
   username:  z.string().trim().min(1).max(24).optional(),
-  playerId:  z.string().min(1).max(64).optional(),
   wordCount: z.number().int().min(15).max(60).optional(),
 });
 
@@ -24,30 +23,33 @@ const JoinRoomSchema = z.object({
   playerId: z.string().min(1).max(64).optional(),
 });
 
-const ProgressSchema = z.object({
-  playerId: z.string().min(1).max(64).optional(),
-  progress: z.number().min(0).max(100),
-  wpm:      z.number().min(0).max(300),
-  accuracy: z.number().min(0).max(100),
-  finished: z.boolean().optional(),
+const StartRoomSchema = z.object({
+  playerId:    z.string().min(1).max(64).optional(),
+  playerToken: z.string().min(1).max(128).optional(),
 });
 
-function resolvePlayer(req: Request, bodyUsername?: string, bodyPlayerId?: string) {
-  const id       = req.user?.sub ?? bodyPlayerId ?? `guest-${crypto.randomBytes(6).toString('hex')}`;
-  const username = req.user?.username ?? bodyUsername ?? `Racer_${id.slice(-4)}`;
-  return { id, username };
-}
+const ProgressSchema = z.object({
+  playerId:    z.string().min(1).max(64).optional(),
+  playerToken: z.string().min(1).max(128).optional(),
+  progress:    z.number().min(0).max(100),
+  wpm:         z.number().min(0).max(300),
+  accuracy:    z.number().min(0).max(100),
+  finished:    z.boolean().optional(),
+});
 
-router.post('/rooms', optionalAuth, (req: Request, res: Response, next: NextFunction) => {
+router.post('/rooms', optionalAuth, raceCreateLimiter, (req: Request, res: Response, next: NextFunction) => {
   try {
     const parsed = CreateRoomSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       res.status(400).json({ success: false, error: { message: 'Invalid room options', code: 'VALIDATION_ERROR' } });
       return;
     }
-    const host = resolvePlayer(req, parsed.data.username, parsed.data.playerId);
-    const room = createRaceRoom(host, parsed.data.wordCount ?? 30);
-    res.status(201).json({ success: true, data: { room, player: host } });
+    const username = req.user?.username ?? parsed.data.username ?? 'Host';
+    const created  = createRaceRoomWithAuth(
+      { authUserId: req.user?.sub, username },
+      parsed.data.wordCount ?? 30,
+    );
+    res.status(201).json({ success: true, data: created });
   } catch (err) { next(err); }
 });
 
@@ -67,20 +69,31 @@ router.post('/rooms/:code/join', optionalAuth, (req: Request, res: Response, nex
       res.status(400).json({ success: false, error: { message: 'Invalid join payload', code: 'VALIDATION_ERROR' } });
       return;
     }
-    const player = resolvePlayer(req, parsed.data.username, parsed.data.playerId);
-    const room   = joinRaceRoom(req.params.code, player);
-    if (!room) {
+    const username = req.user?.username ?? parsed.data.username ?? 'Guest';
+    const joined   = joinRaceRoomWithAuth(req.params.code, {
+      authUserId: req.user?.sub,
+      playerId:   parsed.data.playerId,
+      username,
+    });
+    if (!joined) {
       res.status(404).json({ success: false, error: { message: 'Race room not found', code: 'ROOM_NOT_FOUND' } });
       return;
     }
-    res.json({ success: true, data: { room, player } });
+    res.json({ success: true, data: joined });
   } catch (err) { next(err); }
 });
 
 router.post('/rooms/:code/start', optionalAuth, (req: Request, res: Response, next: NextFunction) => {
   try {
-    const playerId = req.user?.sub ?? (typeof req.body?.playerId === 'string' ? req.body.playerId : '');
-    const room = startRaceRoom(req.params.code, playerId);
+    const parsed = StartRoomSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ success: false, error: { message: 'Invalid start payload', code: 'VALIDATION_ERROR' } });
+      return;
+    }
+    const room = startRaceRoom(req.params.code, parsed.data.playerId ?? '', {
+      authUserId:  req.user?.sub,
+      playerToken: parsed.data.playerToken,
+    });
     if (!room) {
       res.status(404).json({ success: false, error: { message: 'Race room not found', code: 'ROOM_NOT_FOUND' } });
       return;
@@ -96,8 +109,16 @@ router.post('/rooms/:code/progress', optionalAuth, (req: Request, res: Response,
       res.status(400).json({ success: false, error: { message: 'Invalid progress payload', code: 'VALIDATION_ERROR' } });
       return;
     }
-    const playerId = req.user?.sub ?? parsed.data.playerId ?? '';
-    const room = updateRaceProgress(req.params.code, playerId, parsed.data);
+    const room = updateRaceProgress(
+      req.params.code,
+      parsed.data.playerId ?? '',
+      parsed.data,
+      {
+        authUserId:    req.user?.sub,
+        playerToken:   parsed.data.playerToken,
+        requireRacing: true,
+      },
+    );
     if (!room) {
       res.status(404).json({ success: false, error: { message: 'Race room or player not found', code: 'ROOM_NOT_FOUND' } });
       return;

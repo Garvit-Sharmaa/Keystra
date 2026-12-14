@@ -331,10 +331,12 @@ export function useTypingEngine(): TypingEngineHandles {
   }, [finishSession, updateLiveStats]);
 
   const resetEngineAndDom = useCallback((wordList: string[], duration: number) => {
-    if (statsIntervalRef.current)  clearInterval(statsIntervalRef.current);
-    if (timerIntervalRef.current)  clearInterval(timerIntervalRef.current);
-    statsIntervalRef.current = null;
-    timerIntervalRef.current = null;
+    if (statsIntervalRef.current)     clearInterval(statsIntervalRef.current);
+    if (timerIntervalRef.current)     clearInterval(timerIntervalRef.current);
+    if (caretBlinkTimeoutRef.current) clearTimeout(caretBlinkTimeoutRef.current);
+    statsIntervalRef.current     = null;
+    timerIntervalRef.current     = null;
+    caretBlinkTimeoutRef.current = null;
 
     engineRef.current = createFreshEngineState();
     hasStartedRef.current = false;
@@ -372,10 +374,10 @@ export function useTypingEngine(): TypingEngineHandles {
       newWords = ['CONFIG-ERROR', 'MISSING-WORDS'];
     } else if (liveConfig.practiceKind === 'custom' && liveWords.length > 0) {
       newWords = liveWords;
-    } else if (liveConfig.practiceKind === 'quote' || liveConfig.mode === 'quote') {
-      newWords = pickRandomQuote().words;
     } else if (liveConfig.practiceKind === 'code') {
       newWords = pickRandomCodeSnippet().words;
+    } else if (liveConfig.practiceKind === 'quote' || liveConfig.mode === 'quote') {
+      newWords = pickRandomQuote().words;
     } else if (liveConfig.practiceKind === 'daily') {
       newWords = getLocalDailyChallengeWords().words;
     } else {
@@ -406,12 +408,17 @@ export function useTypingEngine(): TypingEngineHandles {
 
       // Handle Backspace (never starts the session timer)
       if (e.key === 'Backspace') {
+        e.preventDefault();
         if (!hasStartedRef.current) return;
         const now = performance.now();
         eng.lastKeyTime = now;
 
         if (eng.charIdx > 0) {
           eng.charIdx--;
+          const removedChar = eng.input.slice(-1);
+          if (removedChar === word[eng.charIdx] && eng.correctKeystrokes > 0) {
+            eng.correctKeystrokes--;
+          }
           eng.input = eng.input.slice(0, -1);
           setCharClass(charRefs.current[eng.wordIdx]?.[eng.charIdx], '');
         } else if (eng.wordIdx > 0 && eng.input === '') {
@@ -511,6 +518,7 @@ export function useTypingEngine(): TypingEngineHandles {
 
       // Only printable single characters reach here — ignore Shift, CapsLock, Arrows, etc.
       if (e.key.length !== 1) return;
+      e.preventDefault();
 
       // Start session on the first actual printable character
       if (!hasStartedRef.current) {
@@ -593,8 +601,18 @@ export function useTypingEngine(): TypingEngineHandles {
   );
 
   // Mobile soft-keyboard / IME fallback: feed committed characters into handleKeyDown
+  // Distributes elapsed time across multi-char IME/swipe commits so latencyMs isn't 0ms
   const handleTextInput = useCallback((text: string) => {
-    for (const ch of text) {
+    const chars = Array.from(text);
+    const eng   = engineRef.current;
+    const now   = performance.now();
+    const totalElapsed = eng.lastKeyTime ? Math.max(45 * chars.length, now - eng.lastKeyTime) : 85 * chars.length;
+    const perCharMs    = chars.length > 1 ? Math.max(45, Math.round(totalElapsed / chars.length)) : 0;
+
+    chars.forEach((ch, idx) => {
+      if (chars.length > 1 && idx > 0 && eng.lastKeyTime !== null) {
+        eng.lastKeyTime = performance.now() - perCharMs;
+      }
       const synthetic = {
         key: ch,
         code: charToCode(ch),
@@ -604,7 +622,7 @@ export function useTypingEngine(): TypingEngineHandles {
         preventDefault: () => {},
       } as React.KeyboardEvent<HTMLInputElement>;
       handleKeyDown(synthetic);
-    }
+    });
   }, [handleKeyDown]);
 
   // WRAPPER CLICK → focus hidden input
@@ -632,14 +650,16 @@ export function useTypingEngine(): TypingEngineHandles {
     resetEngineAndDom(liveWords, liveConfig.duration);
   }, [sessionKey, resetEngineAndDom]);
 
-  // Keep caret aligned on window resize or sidebar collapse/expand
+  // Keep caret aligned on window resize, sidebar toggle, or WordDisplay remount
+  const caretStyle = useSettingsStore((s) => s.caretStyle);
+  const fontSize   = useSettingsStore((s) => s.fontSize);
   useEffect(() => {
     const wrapper = wrapperRef.current;
     if (!wrapper || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => updateCaretPosition());
     ro.observe(wrapper);
     return () => ro.disconnect();
-  }, [updateCaretPosition]);
+  }, [updateCaretPosition, sessionKey, caretStyle, fontSize]);
 
   // Move caret to position 0 after words load
   useEffect(() => {

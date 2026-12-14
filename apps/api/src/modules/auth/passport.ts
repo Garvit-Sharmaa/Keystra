@@ -46,11 +46,12 @@ if (isGitHubOAuthConfigured) {
   passport.use(
     new GitHubStrategy(
       {
-        clientID: env.GITHUB_CLIENT_ID!,
+        clientID:     env.GITHUB_CLIENT_ID!,
         clientSecret: env.GITHUB_CLIENT_SECRET!,
-        callbackURL: env.GITHUB_CALLBACK_URL!,
-        scope: ['user:email'],
-      },
+        callbackURL:  env.GITHUB_CALLBACK_URL!,
+        scope:        ['user:email'],
+        allRawEmails: true,
+      } as any,
       async (_accessToken: string, _refreshToken: string, profile: any, done: any) => {
         try {
           const verifiedPrimary = profile.emails?.find((e: any) => e.primary && e.verified);

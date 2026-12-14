@@ -189,7 +189,7 @@ export async function submitSession(
         sessionId,
         userId,
         Math.round(results.wpm),
-        Math.round(results.accuracy),
+        Math.round(results.accuracy * 100) / 100,
         config.timezone,
       );
     } catch (dispatchErr) {

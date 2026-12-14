@@ -25,10 +25,11 @@ function RaceContent() {
   const [joinCode,   setJoinCode]   = useState(searchParams.get('room') ?? '');
   const [guestName,  setGuestName]  = useState(user?.username ?? '');
   const [botWpm,     setBotWpm]     = useState(65);
-  const [room,       setRoom]       = useState<RaceRoomSnapshot | null>(null);
-  const [myPlayerId, setMyPlayerId] = useState<string>('');
-  const [error,      setError]      = useState('');
-  const [copied,     setCopied]     = useState(false);
+  const [room,          setRoom]          = useState<RaceRoomSnapshot | null>(null);
+  const [myPlayerId,    setMyPlayerId]    = useState<string>('');
+  const [myPlayerToken, setMyPlayerToken] = useState<string>('');
+  const [error,         setError]         = useState('');
+  const [copied,        setCopied]        = useState(false);
 
   // Active race typing state
   const [typed,      setTyped]      = useState('');
@@ -36,28 +37,62 @@ function RaceContent() {
   const [botPct,     setBotPct]     = useState(0);
   const [raceStart,  setRaceStart]  = useState<number | null>(null);
   const [myStats,    setMyStats]    = useState({ wpm: 0, accuracy: 100, progress: 0, finished: false });
-  const totalTypedRef   = useRef(0);
-  const correctTypedRef = useRef(0);
-  const inputRef        = useRef<HTMLInputElement>(null);
+  const totalTypedRef      = useRef(0);
+  const correctTypedRef    = useRef(0);
+  const raceStartRef       = useRef<number | null>(null);
+  const prevRoomStatusRef  = useRef<string | null>(null);
+  const lastPostMsRef      = useRef(0);
+  const pendingPostTimer   = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inputRef           = useRef<HTMLInputElement>(null);
 
   const targetText = room ? room.words.join(' ') : BOT_WORDS.join(' ');
 
-  // Subscribe to SSE room stream when inside a multiplayer room
+  const resetRaceInput = useCallback(() => {
+    setTyped('');
+    totalTypedRef.current   = 0;
+    correctTypedRef.current = 0;
+    setMyStats({ wpm: 0, accuracy: 100, progress: 0, finished: false });
+    setBotPct(0);
+    if (pendingPostTimer.current) {
+      clearTimeout(pendingPostTimer.current);
+      pendingPostTimer.current = null;
+    }
+  }, []);
+
+  // Subscribe to SSE room stream when inside a multiplayer room (never re-subscribes on raceStart)
   useEffect(() => {
     if (mode !== 'room' || !room?.code) return;
-    const es = new EventSource(raceApi.streamUrl(room.code));
+    const roomCode = room.code;
+    const es = new EventSource(raceApi.streamUrl(roomCode));
     es.onmessage = (ev) => {
       try {
         const snapshot = JSON.parse(ev.data) as RaceRoomSnapshot;
+        const prevStatus = prevRoomStatusRef.current;
+        prevRoomStatusRef.current = snapshot.status;
         setRoom(snapshot);
-        if (snapshot.status === 'racing' && !raceStart) {
-          setRaceStart(snapshot.startedAt ?? Date.now());
+        setError('');
+
+        // On rematch (countdown transition), reset ALL players' local state — not just the host
+        if (snapshot.status === 'countdown' && prevStatus !== 'countdown') {
+          resetRaceInput();
+          raceStartRef.current = null;
+          setRaceStart(null);
+        }
+
+        // Anchor race start to local clock (eliminates client/server clock skew)
+        if (snapshot.status === 'racing' && !raceStartRef.current) {
+          const localNow = Date.now();
+          raceStartRef.current = localNow;
+          setRaceStart(localNow);
           setTimeout(() => inputRef.current?.focus(), 20);
         }
       } catch { /* ignore */ }
     };
+    es.onerror = () => {
+      setError('Live race connection interrupted — attempting to reconnect or room expired.');
+    };
     return () => es.close();
-  }, [mode, room?.code, raceStart]);
+  }, [mode, room?.code, resetRaceInput]);
 
   // Countdown ticker for multiplayer room
   useEffect(() => {
@@ -85,12 +120,11 @@ function RaceContent() {
     return () => clearInterval(id);
   }, [mode, raceStart, botWpm, targetText.length, myStats.finished]);
 
-  const resetRaceInput = useCallback(() => {
-    setTyped('');
-    totalTypedRef.current   = 0;
-    correctTypedRef.current = 0;
-    setMyStats({ wpm: 0, accuracy: 100, progress: 0, finished: false });
-    setBotPct(0);
+  // Cleanup pending throttled progress timer on unmount
+  useEffect(() => {
+    return () => {
+      if (pendingPostTimer.current) clearTimeout(pendingPostTimer.current);
+    };
   }, []);
 
   const handleCreateRoom = async () => {
@@ -100,9 +134,12 @@ function RaceContent() {
         { username: guestName.trim() || undefined, wordCount: 30 },
         tokens?.accessToken,
       );
+      prevRoomStatusRef.current = res.room.status;
       setRoom(res.room);
       setMyPlayerId(res.player.id);
+      setMyPlayerToken(res.player.token);
       resetRaceInput();
+      raceStartRef.current = null;
       setRaceStart(null);
       setMode('room');
     } catch (err: any) {
@@ -120,10 +157,14 @@ function RaceContent() {
         { username: guestName.trim() || undefined },
         tokens?.accessToken,
       );
+      prevRoomStatusRef.current = res.room.status;
       setRoom(res.room);
       setMyPlayerId(res.player.id);
+      setMyPlayerToken(res.player.token);
       resetRaceInput();
-      setRaceStart(res.room.status === 'racing' ? (res.room.startedAt ?? Date.now()) : null);
+      const startNow = res.room.status === 'racing' ? Date.now() : null;
+      raceStartRef.current = startNow;
+      setRaceStart(startNow);
       setMode('room');
     } catch (err: any) {
       setError(err.message ?? 'Room not found');
@@ -134,16 +175,19 @@ function RaceContent() {
     resetRaceInput();
     setRoom(null);
     setMode('bot');
-    setRaceStart(Date.now());
+    const now = Date.now();
+    raceStartRef.current = now;
+    setRaceStart(now);
     setTimeout(() => inputRef.current?.focus(), 40);
   };
 
   const handleHostStart = async () => {
     if (!room) return;
     resetRaceInput();
+    raceStartRef.current = null;
     setRaceStart(null);
     try {
-      await raceApi.startRoom(room.code, myPlayerId, tokens?.accessToken);
+      await raceApi.startRoom(room.code, myPlayerId, myPlayerToken, tokens?.accessToken);
     } catch (err: any) {
       setError(err.message ?? 'Failed to start race');
     }
@@ -174,9 +218,9 @@ function RaceContent() {
       matched++;
     }
 
-    const startTs  = raceStart ?? Date.now();
-    const minElap  = Math.max(0.01, (Date.now() - startTs) / 60_000);
-    const wpm      = Math.round((matched / 5) / minElap);
+    const startTs  = raceStartRef.current ?? Date.now();
+    const minElap  = Math.max(0.02, (Date.now() - startTs) / 60_000);
+    const wpm      = Math.min(300, Math.max(0, Math.round((matched / 5) / minElap)));
     const accuracy = totalTypedRef.current > 0
       ? Math.round((correctTypedRef.current / totalTypedRef.current) * 100)
       : 100;
@@ -186,11 +230,28 @@ function RaceContent() {
     setMyStats({ wpm, accuracy, progress, finished });
 
     if (mode === 'room' && room) {
-      void raceApi.updateProgress(
-        room.code,
-        { playerId: myPlayerId, progress, wpm, accuracy, finished },
-        tokens?.accessToken,
-      ).catch(() => {});
+      const sendProgress = () => {
+        lastPostMsRef.current = Date.now();
+        void raceApi.updateProgress(
+          room.code,
+          { playerId: myPlayerId, playerToken: myPlayerToken, progress, wpm, accuracy, finished },
+          tokens?.accessToken,
+        ).catch(() => {});
+      };
+
+      // Always flush immediately on finish; otherwise throttle to 220ms to prevent POST flooding
+      if (finished || Date.now() - lastPostMsRef.current >= 220) {
+        if (pendingPostTimer.current) {
+          clearTimeout(pendingPostTimer.current);
+          pendingPostTimer.current = null;
+        }
+        sendProgress();
+      } else if (!pendingPostTimer.current) {
+        pendingPostTimer.current = setTimeout(() => {
+          pendingPostTimer.current = null;
+          sendProgress();
+        }, 220);
+      }
     }
   };
 

@@ -26,7 +26,8 @@ import {
   type CadenceDifficultyId,
 } from '@/lib/arcadeCorpus';
 import { arcadeApi } from '@/lib/api';
-import { useUserStore, selectTokens } from '@/store/userStore';
+import { useUserStore, selectTokens, selectUser } from '@/store/userStore';
+import { useAnalyticsStore } from '@/store/analyticsStore';
 
 type Phase = 'setup' | 'playing' | 'debrief';
 
@@ -35,8 +36,9 @@ interface BeatNote {
   char:         string;
   wordIdx:      number;
   word:         string;
+  wordStartSec: number; // fixed anchor for the word banner (never jumps mid-word)
   charInWord:   number;
-  targetSec:    number; // relative to song start
+  targetSec:    number;
   act:          1 | 2 | 3;
   state:        'pending' | 'perfect' | 'great' | 'good' | 'miss';
   offsetMs?:    number;
@@ -58,13 +60,6 @@ interface FloatingJudge {
   alpha: number;
 }
 
-const STEP_BEATS_BY_DIFF: Record<CadenceDifficultyId, { charStep: number; wordGap: number; wordCount: number }> = {
-  chill:     { charStep: 0.5,   wordGap: 1.5, wordCount: 14 },
-  groove:    { charStep: 0.5,   wordGap: 1.0, wordCount: 18 },
-  flow:      { charStep: 1 / 3, wordGap: 1.0, wordCount: 22 },
-  metronome: { charStep: 0.25,  wordGap: 1.0, wordCount: 24 },
-};
-
 const ACT_LABELS: Record<1 | 2 | 3, string> = {
   1: 'ACT I · INTRO',
   2: 'ACT II · THE DROP',
@@ -82,30 +77,33 @@ function computeCadenceRank(rhythmPct: number, accPct: number): 'S+' | 'S' | 'A'
 
 export function CadenceGame() {
   const token = useUserStore(selectTokens)?.accessToken;
+  const user  = useUserStore(selectUser);
 
   const [trackId, setTrackId]       = useState<CadenceTrackId>('synthwave');
   const [difficulty, setDifficulty] = useState<CadenceDifficultyId>('groove');
   const [muted, setMuted]           = useState(false);
   const [phase, setPhase]           = useState<Phase>('setup');
 
-  // HUD state (updated cleanly without blocking canvas 60fps loop)
-  const [score, setScore]               = useState(0);
-  const [combo, setCombo]               = useState(0);
-  const [maxCombo, setMaxCombo]         = useState(0);
-  const [currentAct, setCurrentAct]     = useState<1 | 2 | 3>(1);
-  const [progressPct, setProgressPct]   = useState(0);
-  const [counts, setCounts]             = useState({ perfect: 0, great: 0, good: 0, miss: 0 });
-  const [avgOffsetMs, setAvgOffsetMs]   = useState(0);
-  const [finalWpm, setFinalWpm]         = useState(0);
-  const [xpAwarded, setXpAwarded]       = useState<number | null>(null);
-  const [submitting, setSubmitting]     = useState(false);
+  // HUD state
+  const [score, setScore]             = useState(0);
+  const [combo, setCombo]             = useState(0);
+  const [maxCombo, setMaxCombo]       = useState(0);
+  const [currentAct, setCurrentAct]   = useState<1 | 2 | 3>(1);
+  const [progressPct, setProgressPct] = useState(0);
+  const [counts, setCounts]           = useState({ perfect: 0, great: 0, good: 0, miss: 0 });
+  const [avgOffsetMs, setAvgOffsetMs] = useState(0);
+  const [finalWpm, setFinalWpm]       = useState(0);
+  const [xpAwarded, setXpAwarded]     = useState<number | null>(null);
+  const [submitting, setSubmitting]   = useState(false);
 
   // Refs for sample-accurate 60fps engine
   const canvasRef       = useRef<HTMLCanvasElement | null>(null);
+  const mobileInputRef  = useRef<HTMLInputElement | null>(null);
   const engineRef       = useRef<CadenceAudioEngine | null>(null);
   const notesRef        = useRef<BeatNote[]>([]);
   const nextNoteIdxRef  = useRef<number>(0);
   const totalDurSecRef  = useRef<number>(30);
+  const activeSpanRef   = useRef<number>(20);
   const scoreRef        = useRef<number>(0);
   const comboRef        = useRef<number>(0);
   const maxComboRef     = useRef<number>(0);
@@ -119,12 +117,10 @@ export function CadenceGame() {
   const track   = CADENCE_TRACKS[trackId];
   const diffCfg = CADENCE_DIFFICULTIES[difficulty];
 
-  // Sync mute state live
   useEffect(() => {
     engineRef.current?.setMuted(muted);
   }, [muted]);
 
-  // Cleanup audio on unmount
   useEffect(() => {
     return () => {
       engineRef.current?.stop();
@@ -144,8 +140,9 @@ export function CadenceGame() {
     const acc   = Math.round((hits / total) * 1000) / 10;
     const rhythmScore = Math.round(((c.perfect * 1.0 + c.great * 0.78 + c.good * 0.5) / total) * 1000) / 10;
     const avgOff = offsetCountRef.current > 0 ? Math.round(offsetSumRef.current / offsetCountRef.current) : 0;
-    const durMin = Math.max(0.15, totalDurSecRef.current / 60);
-    const wpm    = Math.round((hits / 5) / durMin);
+    // Measure WPM over actual active note span (excludes 4-beat lead-in & outro silence)
+    const durMin = Math.max(0.1, activeSpanRef.current / 60);
+    const wpm    = Math.min(260, Math.round((hits / 5) / durMin));
 
     setCounts({ ...c });
     setAvgOffsetMs(avgOff);
@@ -154,14 +151,18 @@ export function CadenceGame() {
 
     const rank = computeCadenceRank(rhythmScore, acc);
 
-    saveLocalArcadeBest('cadence', {
-      score:        Math.round(scoreRef.current),
-      rank,
-      stageReached: 3,
-      completed:    true,
-      wpm,
-      maxCombo:     maxComboRef.current,
-    });
+    saveLocalArcadeBest(
+      'cadence',
+      {
+        score:        Math.round(scoreRef.current),
+        rank,
+        stageReached: 3,
+        completed:    true,
+        wpm,
+        maxCombo:     maxComboRef.current,
+      },
+      user?.id,
+    );
 
     if (token) {
       setSubmitting(true);
@@ -188,13 +189,17 @@ export function CadenceGame() {
           token,
         );
         setXpAwarded(res.xpEarned);
+        if (res.newXp !== undefined || res.newRank !== undefined) {
+          useUserStore.getState().updateUserProgress({ xp: res.newXp, rank: res.newRank });
+        }
+        useAnalyticsStore.getState().invalidate();
       } catch {
         setXpAwarded(null);
       } finally {
         setSubmitting(false);
       }
     }
-  }, [difficulty, token, track.bpm, trackId]);
+  }, [difficulty, token, track.bpm, trackId, user?.id]);
 
   const startTrack = useCallback(() => {
     engineRef.current?.stop();
@@ -203,10 +208,8 @@ export function CadenceGame() {
     engineRef.current = engine;
 
     const beatSec = engine.getBeatDurationSec();
-    const spec    = STEP_BEATS_BY_DIFF[difficulty];
-    const words   = generateCadenceSequence(difficulty, spec.wordCount);
+    const words   = generateCadenceSequence(difficulty, diffCfg.wordCount);
 
-    // Build beat-aligned character notes with a 4-beat lead-in countdown
     const built: BeatNote[] = [];
     let cursorBeat = 4.0;
     let idCounter  = 1;
@@ -214,25 +217,31 @@ export function CadenceGame() {
     words.forEach((word, wIdx) => {
       const act: 1 | 2 | 3 =
         wIdx < words.length * 0.33 ? 1 : wIdx < words.length * 0.72 ? 2 : 3;
+      const wordStartSec = cursorBeat * beatSec;
 
       for (let cIdx = 0; cIdx < word.length; cIdx++) {
         built.push({
-          id:         idCounter++,
-          char:       word[cIdx],
-          wordIdx:    wIdx,
+          id:           idCounter++,
+          char:         word[cIdx],
+          wordIdx:      wIdx,
           word,
-          charInWord: cIdx,
-          targetSec:  cursorBeat * beatSec,
+          wordStartSec,
+          charInWord:   cIdx,
+          targetSec:    cursorBeat * beatSec,
           act,
-          state:      'pending',
+          state:        'pending',
         });
-        cursorBeat += spec.charStep;
+        cursorBeat += diffCfg.charStepBeats;
       }
-      cursorBeat += spec.wordGap;
+      cursorBeat += diffCfg.wordGapBeats;
     });
+
+    const firstNoteSec = built[0]?.targetSec ?? 0;
+    const lastNoteSec  = built[built.length - 1]?.targetSec ?? 10;
 
     notesRef.current       = built;
     nextNoteIdxRef.current = 0;
+    activeSpanRef.current  = Math.max(5, lastNoteSec - firstNoteSec);
     totalDurSecRef.current = (cursorBeat + 2) * beatSec;
     scoreRef.current       = 0;
     comboRef.current       = 0;
@@ -255,10 +264,11 @@ export function CadenceGame() {
 
     engine.start();
     setPhase('playing');
-  }, [difficulty, muted, trackId]);
+    window.setTimeout(() => mobileInputRef.current?.focus(), 20);
+  }, [diffCfg.charStepBeats, diffCfg.wordCount, diffCfg.wordGapBeats, difficulty, muted, trackId]);
 
   const registerJudgment = useCallback(
-    (note: BeatNote, judgment: HitJudgment, offsetMs?: number) => {
+    (note: BeatNote, judgment: HitJudgment, offsetMs?: number, labelOverride?: string) => {
       note.state = judgment;
       note.offsetMs = offsetMs;
 
@@ -274,7 +284,7 @@ export function CadenceGame() {
         comboRef.current = 0;
         engine?.setCombo(0);
         setCombo(0);
-        judgesRef.current.push({ text: 'MISS', color: '#f43f5e', y: hitY - 46, alpha: 1 });
+        judgesRef.current.push({ text: labelOverride ?? 'MISS', color: '#f43f5e', y: hitY - 46, alpha: 1 });
         ripplesRef.current.push({ x: hitX, y: hitY, radius: 14, maxRadius: 48, alpha: 0.7, color: '#f43f5e' });
       } else {
         countsRef.current[judgment] += 1;
@@ -317,6 +327,51 @@ export function CadenceGame() {
     [diffCfg.scoreMultiplier],
   );
 
+  const handleCharHit = useCallback(
+    (ch: string) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const nowSec = engine.getElapsedSec();
+      const notes  = notesRef.current;
+      const idx    = nextNoteIdxRef.current;
+      const target = notes[idx];
+      if (!target) return;
+
+      const deltaMs = (nowSec - target.targetSec) * 1000;
+      const absMs   = Math.abs(deltaMs);
+
+      // Ignore accidental presses while note is still well before the active window
+      if (deltaMs < -(diffCfg.goodWindowMs + 60)) {
+        return;
+      }
+
+      if (ch.toLowerCase() === target.char.toLowerCase()) {
+        let judgment: HitJudgment = 'miss';
+        if (absMs <= diffCfg.perfectWindowMs) judgment = 'perfect';
+        else if (absMs <= diffCfg.greatWindowMs) judgment = 'great';
+        else if (absMs <= diffCfg.goodWindowMs) judgment = 'good';
+        else judgment = 'miss';
+
+        registerJudgment(target, judgment, deltaMs, judgment === 'miss' ? 'EARLY' : undefined);
+        nextNoteIdxRef.current = idx + 1;
+      } else if (absMs <= diffCfg.goodWindowMs) {
+        // Wrong key inside active window marks this note missed & advances once (never double-counted)
+        registerJudgment(target, 'miss', deltaMs, 'WRONG KEY');
+        nextNoteIdxRef.current = idx + 1;
+      } else {
+        // Wrong key outside active window only breaks combo + flashes feedback (no phantom note count)
+        comboRef.current = 0;
+        engine.setCombo(0);
+        setCombo(0);
+        engine.playHitFeedback('miss');
+        const canvas = canvasRef.current;
+        const hitY = canvas ? canvas.clientHeight * 0.52 : 150;
+        judgesRef.current.push({ text: 'WRONG KEY', color: '#f43f5e', y: hitY - 46, alpha: 1 });
+      }
+    },
+    [diffCfg.goodWindowMs, diffCfg.greatWindowMs, diffCfg.perfectWindowMs, registerJudgment],
+  );
+
   // Keyboard listener locked to Web Audio clock
   useEffect(() => {
     if (phase !== 'playing') return;
@@ -329,59 +384,31 @@ export function CadenceGame() {
         setPhase('setup');
         return;
       }
-      if (e.key.length !== 1) return;
-      e.preventDefault();
-
-      const engine = engineRef.current;
-      if (!engine) return;
-      const nowSec = engine.getElapsedSec();
-      const notes  = notesRef.current;
-      const idx    = nextNoteIdxRef.current;
-      const target = notes[idx];
-      if (!target) return;
-
-      const deltaMs = (nowSec - target.targetSec) * 1000;
-      const absMs   = Math.abs(deltaMs);
-
-      // Ignore accidental mash when note is still far away (> 420ms early)
-      if (deltaMs < -(diffCfg.goodWindowMs + 160)) {
+      if (e.repeat) return;
+      if (e.key === 'Enter') {
+        e.preventDefault();
         return;
       }
-
-      if (e.key.toLowerCase() === target.char.toLowerCase()) {
-        let judgment: HitJudgment = 'good';
-        if (absMs <= diffCfg.perfectWindowMs) judgment = 'perfect';
-        else if (absMs <= diffCfg.greatWindowMs) judgment = 'great';
-        else if (absMs <= diffCfg.goodWindowMs + 160) judgment = 'good';
-        else judgment = 'miss';
-
-        registerJudgment(target, judgment, deltaMs);
-        nextNoteIdxRef.current = idx + 1;
-      } else {
-        // Wrong character counts as a miss on combo without skipping the note unless inside window
-        countsRef.current.miss += 1;
-        comboRef.current = 0;
-        engine.setCombo(0);
-        setCombo(0);
-        setCounts({ ...countsRef.current });
-        engine.playHitFeedback('miss');
-        const canvas = canvasRef.current;
-        const hitY = canvas ? canvas.clientHeight * 0.52 : 150;
-        judgesRef.current.push({ text: 'WRONG KEY', color: '#f43f5e', y: hitY - 46, alpha: 1 });
-      }
+      if (e.key.length !== 1) return;
+      e.preventDefault();
+      handleCharHit(e.key);
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [diffCfg.goodWindowMs, diffCfg.greatWindowMs, diffCfg.perfectWindowMs, phase, registerJudgment]);
+  }, [handleCharHit, phase]);
 
-  // 60fps Canvas Render & Note Auto-Miss Loop
+  // 60fps Canvas Render & Note Auto-Miss Loop (delta-time scaled for 60/144/240Hz monitors)
   useEffect(() => {
     if (phase !== 'playing') return;
     let rafId = 0;
     let lastHudSync = 0;
+    let lastFrameTs = performance.now();
 
     const render = (frameNow: number) => {
+      const dtSec = Math.min(0.05, Math.max(0.001, (frameNow - lastFrameTs) / 1000));
+      lastFrameTs = frameNow;
+
       const canvas = canvasRef.current;
       const engine = engineRef.current;
       if (!canvas || !engine) return;
@@ -404,7 +431,7 @@ export function CadenceGame() {
       const notes      = notesRef.current;
 
       // Auto-miss notes that drifted past the late window
-      const lateSec = (diffCfg.goodWindowMs + 75) / 1000;
+      const lateSec = (diffCfg.goodWindowMs + 40) / 1000;
       while (
         nextNoteIdxRef.current < notes.length &&
         elapsedSec - notes[nextNoteIdxRef.current].targetSec > lateSec
@@ -413,14 +440,12 @@ export function CadenceGame() {
         nextNoteIdxRef.current += 1;
       }
 
-      // Check song end
       if (nextNoteIdxRef.current >= notes.length && elapsedSec > (notes[notes.length - 1]?.targetSec ?? 0) + 0.9) {
         ctx.restore();
         void finishSong();
         return;
       }
 
-      // Sync React HUD ~12 times/sec
       if (frameNow - lastHudSync > 80) {
         lastHudSync = frameNow;
         const pct = Math.min(100, Math.round((elapsedSec / totalDurSecRef.current) * 100));
@@ -441,7 +466,6 @@ export function CadenceGame() {
         ctx.fillRect(i * barW + 2, h - barH, barW - 4, barH);
       }
 
-      // Subtle beat pulse flash across the highway
       const beatPhase = (elapsedSec % beatSec) / beatSec;
       const pulse     = Math.pow(1 - beatPhase, 3);
       const hitX      = w * 0.2;
@@ -459,7 +483,7 @@ export function CadenceGame() {
       ctx.lineTo(w, trackY + 38);
       ctx.stroke();
 
-      // Beat grid ticks moving smoothly right -> left
+      // Beat grid ticks
       const pxPerSec = Math.max(260, w * 0.34);
       const firstBeat = Math.floor(elapsedSec / beatSec);
       for (let b = firstBeat; b <= firstBeat + 14; b++) {
@@ -485,14 +509,13 @@ export function CadenceGame() {
       ctx.stroke();
       ctx.restore();
 
-      // Draw word connector ribbons behind notes
       const lookBehindSec = 0.6;
       const lookAheadSec  = (w - hitX) / pxPerSec + 0.5;
       const visibleNotes  = notes.filter(
         (n) => n.targetSec >= elapsedSec - lookBehindSec && n.targetSec <= elapsedSec + lookAheadSec,
       );
 
-      // Group visible notes by wordIdx to draw word banners
+      // Group visible notes by wordIdx (banner anchored to immutable wordStartSec so it never jumps!)
       const wordGroups = new Map<number, BeatNote[]>();
       for (const n of visibleNotes) {
         const list = wordGroups.get(n.wordIdx) ?? [];
@@ -502,10 +525,10 @@ export function CadenceGame() {
 
       wordGroups.forEach((group) => {
         if (group.length === 0) return;
-        const firstX = hitX + (group[0].targetSec - elapsedSec) * pxPerSec;
-        const lastX  = hitX + (group[group.length - 1].targetSec - elapsedSec) * pxPerSec;
+        const firstX  = hitX + (group[0].targetSec - elapsedSec) * pxPerSec;
+        const lastX   = hitX + (group[group.length - 1].targetSec - elapsedSec) * pxPerSec;
+        const anchorX = hitX + (group[0].wordStartSec - elapsedSec) * pxPerSec;
 
-        // Connecting energy rail
         ctx.strokeStyle = `${track.accent}55`;
         ctx.lineWidth = 4;
         ctx.beginPath();
@@ -513,14 +536,12 @@ export function CadenceGame() {
         ctx.lineTo(lastX, trackY);
         ctx.stroke();
 
-        // Word preview label above the first note of the word
         ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-        ctx.fillStyle = 'rgba(226,232,240,0.65)';
+        ctx.fillStyle = 'rgba(226,232,240,0.75)';
         ctx.textAlign = 'left';
-        ctx.fillText(group[0].word.toUpperCase(), firstX - 14, trackY - 48);
+        ctx.fillText(group[0].word.toUpperCase(), Math.max(12, anchorX - 14), trackY - 48);
       });
 
-      // Draw individual beat notes
       const activeId = notes[nextNoteIdxRef.current]?.id;
       for (const n of visibleNotes) {
         const x = hitX + (n.targetSec - elapsedSec) * pxPerSec;
@@ -574,11 +595,13 @@ export function CadenceGame() {
         ctx.restore();
       }
 
-      // Draw shockwave ripples
+      // Delta-time scaled shockwave ripples
+      const rippleLerp  = 1 - Math.pow(0.78, dtSec * 60);
+      const rippleDecay = Math.pow(0.86, dtSec * 60);
       ripplesRef.current = ripplesRef.current.filter((r) => r.alpha > 0.03);
       for (const r of ripplesRef.current) {
-        r.radius += (r.maxRadius - r.radius) * 0.22;
-        r.alpha *= 0.86;
+        r.radius += (r.maxRadius - r.radius) * rippleLerp;
+        r.alpha *= rippleDecay;
         ctx.save();
         ctx.strokeStyle = r.color;
         ctx.globalAlpha = r.alpha;
@@ -589,11 +612,12 @@ export function CadenceGame() {
         ctx.restore();
       }
 
-      // Draw floating judgment labels
+      // Delta-time scaled floating judgments
+      const judgeDecay = Math.pow(0.93, dtSec * 60);
       judgesRef.current = judgesRef.current.filter((j) => j.alpha > 0.04);
       for (const j of judgesRef.current) {
-        j.y -= 1.1;
-        j.alpha *= 0.93;
+        j.y -= 66 * dtSec;
+        j.alpha *= judgeDecay;
         ctx.save();
         ctx.globalAlpha = j.alpha;
         ctx.font = '800 14px ui-monospace, SFMono-Regular, Menlo, monospace';
@@ -603,7 +627,6 @@ export function CadenceGame() {
         ctx.restore();
       }
 
-      // Lead-in countdown overlay
       const firstNoteSec = notes[0]?.targetSec ?? 0;
       if (elapsedSec < firstNoteSec - 0.35) {
         const beatsLeft = Math.ceil((firstNoteSec - elapsedSec) / beatSec);
@@ -621,10 +644,12 @@ export function CadenceGame() {
     return () => window.cancelAnimationFrame(rafId);
   }, [diffCfg.goodWindowMs, finishSong, phase, registerJudgment, track.accent]);
 
-  const totalJudged = Math.max(1, counts.perfect + counts.great + counts.good + counts.miss);
+  const rawJudged   = counts.perfect + counts.great + counts.good + counts.miss;
   const hitTotal    = counts.perfect + counts.great + counts.good;
-  const accuracyPct = Math.round((hitTotal / totalJudged) * 1000) / 10;
-  const rhythmPct   = Math.round(((counts.perfect + counts.great * 0.78 + counts.good * 0.5) / totalJudged) * 1000) / 10;
+  const accuracyPct = rawJudged > 0 ? Math.round((hitTotal / rawJudged) * 1000) / 10 : 100;
+  const rhythmPct   = rawJudged > 0
+    ? Math.round(((counts.perfect + counts.great * 0.78 + counts.good * 0.5) / rawJudged) * 1000) / 10
+    : 100;
   const finalRank   = computeCadenceRank(rhythmPct, accuracyPct);
   const activeLayer = combo >= 50 ? 4 : combo >= 25 ? 3 : combo >= 10 ? 2 : 1;
 
@@ -645,7 +670,7 @@ export function CadenceGame() {
               <div className="flex items-center gap-2">
                 <Music size={18} className="text-violet-light" />
                 <h1 className="font-mono text-xl font-bold text-correct tracking-tight">CADENCE</h1>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-violet/20 text-violet-light border border-violet/30">
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-violet/20 text-violet-light border border-violet/30 font-semibold">
                   WEB AUDIO RHYTHM
                 </span>
               </div>
@@ -666,9 +691,9 @@ export function CadenceGame() {
         </div>
 
         {/* Track Picker */}
-        <section className="rounded-2xl border border-surface-3 bg-surface-2/60 p-5 space-y-3">
+        <section className="rounded-2xl border border-surface-3 bg-surface-1 p-5 space-y-3">
           <h2 className="font-mono text-xs uppercase tracking-wider text-violet-light font-semibold">
-            1. Select Synth Track (Tempo & Soundscape)
+            1. Select Synth Track (Tempo &amp; Soundscape)
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {(Object.keys(CADENCE_TRACKS) as CadenceTrackId[]).map((id) => {
@@ -686,10 +711,7 @@ export function CadenceGame() {
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-correct">{t.name}</span>
-                    <span
-                      className="text-[10px] font-bold px-2 py-0.5 rounded-full"
-                      style={{ backgroundColor: `${t.accent}22`, color: t.accent }}
-                    >
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-surface-2 text-correct border border-surface-3">
                       {t.bpm} BPM
                     </span>
                   </div>
@@ -701,7 +723,7 @@ export function CadenceGame() {
         </section>
 
         {/* Difficulty Picker */}
-        <section className="rounded-2xl border border-surface-3 bg-surface-2/60 p-5 space-y-3">
+        <section className="rounded-2xl border border-surface-3 bg-surface-1 p-5 space-y-3">
           <h2 className="font-mono text-xs uppercase tracking-wider text-violet-light font-semibold">
             2. Beat Precision (Difficulty)
           </h2>
@@ -721,16 +743,13 @@ export function CadenceGame() {
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-correct">{cfg.label}</span>
-                    <span
-                      className="text-[10px] font-bold px-1.5 py-0.5 rounded"
-                      style={{ backgroundColor: `${cfg.accent}22`, color: cfg.accent }}
-                    >
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-surface-2 text-correct border border-surface-3">
                       {cfg.scoreMultiplier}x
                     </span>
                   </div>
                   <p className="text-[11px] text-muted mt-1.5 leading-relaxed">{cfg.description}</p>
                   <div className="text-[10px] text-untyped mt-2">
-                    Perfect ±{cfg.perfectWindowMs}ms
+                    Perfect ±{cfg.perfectWindowMs}ms · {cfg.wordCount} words
                   </div>
                 </button>
               );
@@ -739,7 +758,7 @@ export function CadenceGame() {
         </section>
 
         {/* Adaptive Layer Preview */}
-        <section className="rounded-2xl border border-surface-3 bg-surface-2/60 p-5">
+        <section className="rounded-2xl border border-surface-3 bg-surface-1 p-5">
           <div className="flex items-center gap-2 font-mono text-xs text-violet-light font-semibold mb-3">
             <Sparkles size={14} /> ADAPTIVE 4-LAYER SOUND ENGINE
           </div>
@@ -784,7 +803,7 @@ export function CadenceGame() {
   if (phase === 'debrief') {
     return (
       <div className="max-w-4xl mx-auto px-4 py-8 space-y-6 font-mono">
-        <div className="rounded-2xl border border-violet/40 bg-violet/5 p-6">
+        <div className="rounded-2xl border border-violet/40 bg-violet/10 p-6">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <div className="text-xs uppercase tracking-widest text-violet-light font-bold">
@@ -801,9 +820,9 @@ export function CadenceGame() {
               <div
                 className={`text-4xl font-black ${
                   finalRank.startsWith('S')
-                    ? 'text-amber-400'
+                    ? 'text-amber-600 dark:text-amber-400'
                     : finalRank === 'A'
-                    ? 'text-emerald-400'
+                    ? 'text-emerald-600 dark:text-emerald-400'
                     : 'text-violet-light'
                 }`}
               >
@@ -814,28 +833,27 @@ export function CadenceGame() {
 
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 mt-6">
             {[
-              { label: 'Score',        value: score.toLocaleString(), accent: 'text-violet-light' },
-              { label: 'Rhythm Sync',  value: `${rhythmPct}%`,        accent: 'text-emerald-400' },
-              { label: 'Accuracy',     value: `${accuracyPct}%`,      accent: 'text-correct' },
-              { label: 'Max Combo',    value: `${maxCombo}x`,         accent: 'text-amber-400' },
-              { label: 'Flow Speed',   value: `${finalWpm} WPM`,      accent: 'text-correct' },
+              { label: 'Score',       value: score.toLocaleString(), accent: 'text-violet-light' },
+              { label: 'Rhythm Sync', value: `${rhythmPct}%`,        accent: 'text-emerald-600 dark:text-emerald-400' },
+              { label: 'Accuracy',    value: `${accuracyPct}%`,      accent: 'text-correct' },
+              { label: 'Max Combo',   value: `${maxCombo}x`,         accent: 'text-amber-600 dark:text-amber-400' },
+              { label: 'Flow Speed',  value: `${finalWpm} WPM`,      accent: 'text-correct' },
             ].map((s) => (
-              <div key={s.label} className="rounded-xl bg-surface/80 border border-surface-3 p-3">
+              <div key={s.label} className="rounded-xl bg-surface/90 border border-surface-3 p-3">
                 <div className="text-[10px] uppercase text-muted">{s.label}</div>
                 <div className={`text-lg font-bold mt-0.5 ${s.accent}`}>{s.value}</div>
               </div>
             ))}
           </div>
 
-          {/* Judgment Breakdown */}
           <div className="grid grid-cols-4 gap-2.5 mt-4">
             {[
-              { label: 'PERFECT', val: counts.perfect, col: 'text-emerald-400' },
-              { label: 'GREAT',   val: counts.great,   col: 'text-amber-400' },
+              { label: 'PERFECT', val: counts.perfect, col: 'text-emerald-600 dark:text-emerald-400' },
+              { label: 'GREAT',   val: counts.great,   col: 'text-amber-600 dark:text-amber-400' },
               { label: 'GOOD',    val: counts.good,    col: 'text-violet-light' },
-              { label: 'MISS',    val: counts.miss,    col: 'text-rose-400' },
+              { label: 'MISS',    val: counts.miss,    col: 'text-rose-600 dark:text-rose-400' },
             ].map((j) => (
-              <div key={j.label} className="rounded-lg bg-surface/60 border border-surface-3 p-2.5 text-center">
+              <div key={j.label} className="rounded-lg bg-surface/80 border border-surface-3 p-2.5 text-center">
                 <div className={`text-[10px] font-bold ${j.col}`}>{j.label}</div>
                 <div className="text-base font-bold text-correct mt-0.5">{j.val}</div>
               </div>
@@ -882,18 +900,32 @@ export function CadenceGame() {
 
   // ── ACTIVE RHYTHM HIGHWAY ─────────────────────────────────────────────────
   return (
-    <div className="max-w-5xl mx-auto px-4 py-6 space-y-4 font-mono">
+    <div
+      className="max-w-5xl mx-auto px-4 py-6 space-y-4 font-mono"
+      onClick={() => mobileInputRef.current?.focus()}
+    >
+      {/* Hidden input enables mobile/touch virtual keyboards cleanly */}
+      <input
+        ref={mobileInputRef}
+        type="text"
+        aria-label="Cadence rhythm input"
+        className="sr-only"
+        autoCapitalize="off"
+        autoComplete="off"
+        autoCorrect="off"
+        spellCheck={false}
+        onChange={(e) => {
+          const val = e.target.value;
+          e.target.value = '';
+          if (phase !== 'playing' || !val) return;
+          for (const ch of val) handleCharHit(ch);
+        }}
+      />
+
       {/* Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <span
-            className="px-2.5 py-1 rounded-lg text-xs font-bold border"
-            style={{
-              borderColor: `${track.accent}55`,
-              backgroundColor: `${track.accent}18`,
-              color: track.accent,
-            }}
-          >
+          <span className="px-2.5 py-1 rounded-lg text-xs font-bold border border-violet/40 bg-violet/15 text-violet-light">
             {ACT_LABELS[currentAct]}
           </span>
           <span className="text-xs text-muted">
@@ -903,18 +935,26 @@ export function CadenceGame() {
 
         <div className="flex items-center gap-2 text-xs">
           <button
-            onClick={() => setMuted((m) => !m)}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setMuted((m) => !m);
+              e.currentTarget.blur();
+            }}
             className="p-2 rounded-lg border border-surface-3 text-muted hover:text-correct"
             title="Toggle Music"
           >
             {muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
           </button>
           <button
-            onClick={() => {
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              e.currentTarget.blur();
               engineRef.current?.stop();
               setPhase('setup');
             }}
-            className="px-3 py-1.5 rounded-lg border border-surface-3 text-muted hover:text-rose-400 transition-colors"
+            className="px-3 py-1.5 rounded-lg border border-surface-3 text-muted hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
           >
             Esc · Stop
           </button>
@@ -923,26 +963,28 @@ export function CadenceGame() {
 
       {/* Live Stats + Adaptive Layer Indicator */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="rounded-xl border border-surface-3 bg-surface-2/60 p-3">
+        <div className="rounded-xl border border-surface-3 bg-surface-1 p-3">
           <div className="text-[10px] uppercase text-muted">Score</div>
           <div className="text-xl font-bold text-violet-light">{score.toLocaleString()}</div>
         </div>
-        <div className="rounded-xl border border-surface-3 bg-surface-2/60 p-3">
+        <div className="rounded-xl border border-surface-3 bg-surface-1 p-3">
           <div className="text-[10px] uppercase text-muted">Combo</div>
-          <div className="text-xl font-bold text-amber-400">{combo}x</div>
+          <div className="text-xl font-bold text-amber-600 dark:text-amber-400">{combo}x</div>
         </div>
-        <div className="rounded-xl border border-surface-3 bg-surface-2/60 p-3">
+        <div className="rounded-xl border border-surface-3 bg-surface-1 p-3">
           <div className="text-[10px] uppercase text-muted">Rhythm Sync</div>
-          <div className="text-xl font-bold text-emerald-400">{rhythmPct}%</div>
+          <div className="text-xl font-bold text-emerald-600 dark:text-emerald-400">
+            {rawJudged > 0 ? `${rhythmPct}%` : '—'}
+          </div>
         </div>
-        <div className="rounded-xl border border-surface-3 bg-surface-2/60 p-3">
+        <div className="rounded-xl border border-surface-3 bg-surface-1 p-3">
           <div className="text-[10px] uppercase text-muted">Audio Layers</div>
           <div className="flex items-center gap-1.5 mt-1.5">
             {[1, 2, 3, 4].map((lvl) => (
               <span
                 key={lvl}
                 className={`h-2.5 flex-1 rounded-full transition-all ${
-                  lvl <= activeLayer ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]' : 'bg-surface-3'
+                  lvl <= activeLayer ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.7)]' : 'bg-surface-3'
                 }`}
               />
             ))}
@@ -967,7 +1009,7 @@ export function CadenceGame() {
       </div>
 
       <div className="flex flex-wrap items-center justify-between text-[11px] text-untyped px-1">
-        <span>Hit each letter as it crosses the glowing pulse ring — zero mouse needed.</span>
+        <span>Hit each letter as it crosses the glowing pulse ring (tap highway on touch devices).</span>
         <span>
           PERFECT {counts.perfect} · GREAT {counts.great} · GOOD {counts.good} · MISS {counts.miss}
         </span>

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import { useKeyboardStore } from '@/store/keyboardStore';
+import { useUserStore } from '@/store/userStore';
 import { useTypingStore, selectStatus, selectResults } from '@/store/typingStore';
 import { KEYBOARD_BRIDGE_RELEASE_DELAY_MS } from '@keystra/shared';
 
@@ -95,7 +96,21 @@ export function useKeyboardBridge() {
 
   useEffect(() => {
     const handleTargetChange = (e: Event) => {
-      const { code } = (e as CustomEvent<TargetChangeEventDetail>).detail;
+      const { code, char } = (e as CustomEvent<TargetChangeEventDetail>).detail;
+      const layout = useKeyboardStore.getState().layout;
+      if (char && layout) {
+        if (char === ' ') {
+          const sp = layout.keys.find((k) => k.code === 'Space' || k.id === 'key-Space');
+          if (sp) { setTargetKey(sp.id); return; }
+        }
+        const lower = char.toLowerCase();
+        const matched = layout.keys.find(
+          (k) =>
+            (k.display && k.display.length === 1 && k.display.toLowerCase() === lower) ||
+            (k.displayShift && k.displayShift === char),
+        );
+        if (matched) { setTargetKey(matched.id); return; }
+      }
       if (!keyLookup) return;
       const keyDef = code === ' '
         ? keyLookup['key-Space']
@@ -127,11 +142,12 @@ export function useKeyboardBridge() {
       selectResults,
       (results) => {
         if (!results) return;
-        // Convert weakKeyMap to heatmap data format
+        // Only populate local guest preview here — authenticated users keep server EWMA latency data
+        if (useUserStore.getState().tokens?.accessToken) return;
         const entries = Object.entries(results.weakKeyMap).map(([keyChar, stats]) => ({
           keyChar,
           errorRate:    stats.total > 0 ? stats.errors / stats.total : 0,
-          avgLatencyMs: 0, // not tracked at this level; analytics API has EWMA
+          avgLatencyMs: 0,
           sampleCount:  stats.total,
         }));
         setHeatmapData(entries);

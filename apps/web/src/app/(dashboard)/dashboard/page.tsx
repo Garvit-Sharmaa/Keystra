@@ -135,7 +135,9 @@ interface WpmPoint { sessionIndex: number; wpm: number; accuracy: number; comple
 export default function DashboardPage() {
   const tokens = useUserStore(selectTokens);
   const user   = useUserStore(selectUser);
-  const { dashboard, isLoading, lastFetched, setDashboard, setLoading } = useAnalyticsStore();
+  const isLoading    = useAnalyticsStore((s) => s.isLoading);
+  const setDashboard = useAnalyticsStore((s) => s.setDashboard);
+  const setLoading   = useAnalyticsStore((s) => s.setLoading);
 
   const [wpmHistory, setWpmHistory] = useState<WpmPoint[]>([]);
   const [stats,      setStats]      = useState<DashStats | null>(null);
@@ -143,6 +145,7 @@ export default function DashboardPage() {
 
   const fetchData = useCallback(async () => {
     if (!tokens?.accessToken) return;
+    const { lastFetched, dashboard } = useAnalyticsStore.getState();
     if (lastFetched !== null && Date.now() - lastFetched < 60_000 && dashboard) {
       setStats(dashboard.summary as any);
       setWpmHistory(dashboard.last30Days as any);
@@ -165,7 +168,7 @@ export default function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, [tokens, lastFetched, dashboard, setDashboard, setLoading]);
+  }, [tokens?.accessToken, setDashboard, setLoading]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
 

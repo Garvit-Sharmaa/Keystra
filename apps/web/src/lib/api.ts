@@ -13,11 +13,18 @@ export class ApiError extends Error {
   }
 }
 
+let tokenRefresher: (() => Promise<string | null>) | null = null;
+
+/** Registered by useAuthLifecycle so apiFetch can await a single-flight refresh and retry once on 401. */
+export function registerTokenRefresher(fn: (() => Promise<string | null>) | null) {
+  tokenRefresher = fn;
+}
+
 export async function apiFetch<T = unknown>(
   path: string,
-  options: RequestInit & { token?: string } = {},
+  options: RequestInit & { token?: string; _retried?: boolean } = {},
 ): Promise<T> {
-  const { token, headers: extraHeaders, ...rest } = options;
+  const { token, headers: extraHeaders, _retried = false, ...rest } = options;
 
   const headers = new Headers(extraHeaders);
   if (!headers.has('Content-Type')) {
@@ -43,12 +50,16 @@ export async function apiFetch<T = unknown>(
     const isAuthEndpoint =
       path.startsWith('/api/auth/login') ||
       path.startsWith('/api/auth/register') ||
-      path.startsWith('/api/auth/refresh');
+      path.startsWith('/api/auth/refresh') ||
+      path.startsWith('/api/auth/logout');
 
-    if (response.status === 401 && !isAuthEndpoint) {
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('auth:401'));
+    if (response.status === 401 && !isAuthEndpoint && !_retried && token && tokenRefresher) {
+      const freshToken = await tokenRefresher().catch(() => null);
+      if (freshToken && freshToken !== token) {
+        return apiFetch<T>(path, { ...rest, headers: extraHeaders, token: freshToken, _retried: true });
       }
+    } else if (response.status === 401 && !isAuthEndpoint && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('auth:401'));
     }
 
     throw new ApiError(
@@ -210,27 +221,27 @@ export interface RaceRoomSnapshot {
 }
 
 export const raceApi = {
-  createRoom: (body: { username?: string; playerId?: string; wordCount?: number }, token?: string) =>
-    apiFetch<{ room: RaceRoomSnapshot; player: { id: string; username: string } }>(
+  createRoom: (body: { username?: string; wordCount?: number }, token?: string) =>
+    apiFetch<{ room: RaceRoomSnapshot; player: { id: string; username: string; token: string } }>(
       '/api/race/rooms',
       { method: 'POST', body: JSON.stringify(body), ...(token ? { token } : {}) },
     ),
 
   joinRoom: (code: string, body: { username?: string; playerId?: string }, token?: string) =>
-    apiFetch<{ room: RaceRoomSnapshot; player: { id: string; username: string } }>(
+    apiFetch<{ room: RaceRoomSnapshot; player: { id: string; username: string; token: string } }>(
       `/api/race/rooms/${encodeURIComponent(code)}/join`,
       { method: 'POST', body: JSON.stringify(body), ...(token ? { token } : {}) },
     ),
 
-  startRoom: (code: string, playerId?: string, token?: string) =>
+  startRoom: (code: string, playerId?: string, playerToken?: string, token?: string) =>
     apiFetch<{ room: RaceRoomSnapshot }>(
       `/api/race/rooms/${encodeURIComponent(code)}/start`,
-      { method: 'POST', body: JSON.stringify({ playerId }), ...(token ? { token } : {}) },
+      { method: 'POST', body: JSON.stringify({ playerId, playerToken }), ...(token ? { token } : {}) },
     ),
 
   updateProgress: (
     code: string,
-    body: { playerId?: string; progress: number; wpm: number; accuracy: number; finished?: boolean },
+    body: { playerId?: string; playerToken?: string; progress: number; wpm: number; accuracy: number; finished?: boolean },
     token?: string,
   ) =>
     apiFetch<{ room: RaceRoomSnapshot }>(

@@ -101,7 +101,7 @@ export async function dispatchSessionJobs(
   timezone?: string,
 ): Promise<void> {
   const roundedWpm      = Math.round(wpm);
-  const roundedAccuracy = Math.round(accuracy);
+  const roundedAccuracy = Math.round(accuracy * 100) / 100;
 
   if (!env.PUBLIC_API_URL || !env.QSTASH_TOKEN) {
     logger.info(

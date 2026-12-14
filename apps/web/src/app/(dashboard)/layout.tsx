@@ -24,16 +24,16 @@ function NavHeader() {
   const path = usePathname();
 
   return (
-    <header className="border-b border-surface-2 px-6 py-3 flex items-center justify-between
+    <header className="border-b border-surface-2 px-3 sm:px-6 py-2.5 flex items-center justify-between gap-2
                        backdrop-blur-sm sticky top-0 z-30 bg-surface/80">
       {/* Logo */}
-      <Link href="/" className="font-mono text-violet-light font-bold tracking-tight text-lg shrink-0">
+      <Link href="/" className="font-mono text-violet-light font-bold tracking-tight text-base sm:text-lg shrink-0">
         Key<span className="text-correct">stra</span>
       </Link>
 
-      {/* Primary nav */}
-      <nav className="flex items-center gap-1 bg-surface-2 border border-surface-3
-                      rounded-xl p-1 font-mono text-sm">
+      {/* Primary nav — responsive scrollable container on tablets/mobile */}
+      <nav className="flex items-center gap-0.5 sm:gap-1 bg-surface-2 border border-surface-3
+                      rounded-xl p-1 font-mono text-sm overflow-x-auto max-w-full min-w-0">
         {NAV_LINKS.map(({ href, label, icon }) => {
           const active = path.startsWith(href);
           return (
@@ -41,21 +41,22 @@ function NavHeader() {
               key={href}
               href={href}
               id={`nav-${label}`}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg
+              title={label}
+              className={`flex items-center gap-1.5 px-2.5 lg:px-3.5 py-1.5 rounded-lg shrink-0
                           transition-all duration-150 text-xs
                           ${active
                   ? 'bg-violet/20 text-violet-light border border-violet/30'
                   : 'text-untyped hover:text-muted hover:bg-surface-3'}`}
             >
               <span>{icon}</span>
-              <span>{label}</span>
+              <span className="hidden md:inline">{label}</span>
             </Link>
           );
         })}
       </nav>
 
       {/* User section */}
-      <div className="flex items-center gap-2.5 shrink-0">
+      <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
         <Link
           href="/settings"
           aria-label="Settings"

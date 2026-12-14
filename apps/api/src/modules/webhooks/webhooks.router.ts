@@ -137,7 +137,7 @@ router.post('/process-session', async (req: Request, res: Response): Promise<voi
 
     const { sessionId, userId, timezone } = parsed.data;
     const wpm      = Math.round(parsed.data.wpm);
-    const accuracy = Math.round(parsed.data.accuracy);
+    const accuracy = Math.round(parsed.data.accuracy * 100) / 100;
 
     logger.info({ sessionId, userId, wpm, accuracy }, '[Webhook] Processing session event');
 
@@ -172,14 +172,15 @@ router.post('/archive-sessions', async (req: Request, res: Response): Promise<vo
 
     if (receiver) {
       const signature = req.headers['upstash-signature'];
-      const rawBody   = req.rawBody;
-      if (!signature || typeof signature !== 'string' || !rawBody || !env.PUBLIC_API_URL) {
+      const hasBody   = Number(req.headers['content-length'] ?? 0) > 0;
+      const bodyStr   = req.rawBody ? req.rawBody.toString('utf8') : (hasBody ? null : '');
+      if (!signature || typeof signature !== 'string' || bodyStr === null || !env.PUBLIC_API_URL) {
         res.status(401).json({ success: false, error: 'Missing or invalid signature' });
         return;
       }
       const baseUrl = env.PUBLIC_API_URL.replace(/\/+$/, '');
       const isValid = await receiver.verify({
-        body: rawBody.toString(),
+        body: bodyStr,
         signature,
         url: `${baseUrl}/api/webhooks/archive-sessions`,
       }).catch(() => false);

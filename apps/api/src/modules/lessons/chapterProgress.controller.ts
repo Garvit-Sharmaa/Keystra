@@ -4,11 +4,7 @@ import {
   listCompletedChapters,
   markChapterComplete,
 } from './chapterProgress.service';
-import {
-  CHAPTER_MAP,
-  DIFFICULTY_MODIFIERS,
-  type ApiDifficulty,
-} from './chapterMap';
+import { CHAPTER_MAP } from './chapterMap';
 import { isChapterUnlocked } from '@keystra/shared';
 
 const MarkProgressSchema = z.object({
@@ -94,26 +90,17 @@ export async function handleMarkProgress(
       return;
     }
 
-    // Non-test chapters (tutorial, drill, game) are always markable complete.
-    if (chapter.type === 'test' && chapter.basePassingWpm !== undefined) {
-      const mod      = DIFFICULTY_MODIFIERS[difficulty as ApiDifficulty];
-      const reqWpm   = Math.round(chapter.basePassingWpm * mod.wpmMultiplier);
-      const reqAcc   = mod.accuracyReq;
-
-      const passed   = wpmAchieved >= reqWpm && accuracyAchieved >= reqAcc;
-
-      if (!passed) {
-        res.status(422).json({
-          success: false,
-          error: {
-            message:  `Chapter test not passed`,
-            code:     'CHAPTER_TEST_FAILED',
-            required: { wpm: reqWpm, accuracy: reqAcc },
-            achieved: { wpm: wpmAchieved, accuracy: accuracyAchieved },
-          },
-        });
-        return;
-      }
+    // Test chapters MUST be completed through a verified, anti-cheat-validated
+    // POST /api/sessions submission — never via raw self-reported stats here.
+    if (chapter.type === 'test') {
+      res.status(403).json({
+        success: false,
+        error: {
+          message: 'Boss test chapters are unlocked automatically upon completing a verified typing session',
+          code:    'TEST_CHAPTER_REQUIRES_SESSION',
+        },
+      });
+      return;
     }
 
     await markChapterComplete({ userId, chapterId, difficulty, wpmAchieved, accuracyAchieved });

@@ -24,7 +24,22 @@ export async function processArchival(olderThanDays: number): Promise<void> {
     [safeDays],
   );
 
-  logger.info({ archivedCount: rowCount, olderThanDays: safeDays }, 'Archival complete');
+  // Prune expired / old-revoked refresh tokens (safe if migration 012 hasn't run yet)
+  let prunedTokens = 0;
+  try {
+    const tokenRes = await pool.query(
+      `DELETE FROM refresh_tokens
+        WHERE expires_at < NOW() - INTERVAL '7 days'
+           OR (revoked_at IS NOT NULL AND revoked_at < NOW() - INTERVAL '7 days')`,
+    );
+    prunedTokens = tokenRes.rowCount ?? 0;
+  } catch (err: any) {
+    if (err?.code !== '42P01') {
+      logger.warn({ err }, 'refresh_tokens cleanup failed (non-fatal)');
+    }
+  }
+
+  logger.info({ archivedCount: rowCount, prunedTokens, olderThanDays: safeDays }, 'Archival complete');
 }
 
 

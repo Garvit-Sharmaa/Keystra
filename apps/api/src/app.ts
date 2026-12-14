@@ -35,7 +35,7 @@ export function createApp(): Application {
     crossOriginResourcePolicy: { policy: 'cross-origin' },
   }));
 
-  const frontendOrigin = (process.env.FRONTEND_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
+  const frontendOrigin = (env.FRONTEND_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
   const allowedOrigins = env.NODE_ENV === 'production'
     ? [frontendOrigin]
     : Array.from(new Set(['http://localhost:3000', frontendOrigin]));

@@ -7,9 +7,9 @@ import {
   Keyboard, FlameIcon, Sparkles, RefreshCw, BarChart2,
   Lock,
 } from 'lucide-react';
-import { useKeyboardStore, selectHeatmapData } from '@/store/keyboardStore';
+import { useKeyboardStore, selectRawHeatmapEntries } from '@/store/keyboardStore';
 import { useUserStore, selectTokens, selectUser } from '@/store/userStore';
-import { useTypingStore, selectStatus } from '@/store/typingStore';
+import { useTypingStore, selectSubmitState } from '@/store/typingStore';
 import { useAnalyticsStore } from '@/store/analyticsStore';
 import { useWeakKeyHeatmap } from '@/hooks/useWeakKeyHeatmap';
 
@@ -224,14 +224,16 @@ interface ForgePanelProps {
 export default function ForgePanel({
   onLaunchDrill, isLaunching, sessionCount, xpToday,
 }: ForgePanelProps) {
-  const [isOpen,    setIsOpen]    = useState(true);
+  const [isOpen, setIsOpen] = useState(() =>
+    typeof window === 'undefined' ? true : window.innerWidth >= 1024,
+  );
   const [activeDrill, setActiveDrill] = useState<DrillType | null>(null);
 
-  const tokens      = useUserStore(selectTokens);
-  const user        = useUserStore(selectUser);
-  const heatmapData = useKeyboardStore(selectHeatmapData);
-  const status      = useTypingStore(selectStatus);
-  const bigramStats = useAnalyticsStore((s) => s.bigramStats);
+  const tokens            = useUserStore(selectTokens);
+  const user              = useUserStore(selectUser);
+  const rawHeatmapEntries = useKeyboardStore(selectRawHeatmapEntries);
+  const submitState       = useTypingStore(selectSubmitState);
+  const bigramStats       = useAnalyticsStore((s) => s.bigramStats);
 
   const weakBigrams = React.useMemo(() => {
     return Object.entries(bigramStats)
@@ -249,51 +251,41 @@ export default function ForgePanel({
   const { isLoading, error, hasData, refetch } = useWeakKeyHeatmap('accuracy', false);
 
   // Sort by a composite score: errorRate (primary) + normalized latency (secondary)
+  // Uses logical rawHeatmapEntries directly so Dvorak/Colemak layouts never mislabel keys
   const weakKeys: WeakKey[] = React.useMemo(() => {
-    const entries = Object.entries(heatmapData);
-    if (entries.length === 0) return [];
+    const valid = rawHeatmapEntries.filter((e) => e.sampleCount >= 3);
+    if (valid.length === 0) return [];
 
-    const maxLatency = Math.max(...entries.map(([, v]) => v.avgLatencyMs), 1);
+    const maxLatency = Math.max(...valid.map((v) => v.avgLatencyMs), 1);
 
-    const KEY_ID_TO_CHAR: Record<string, string> = {
-      'key-Space': ' ', 'key-Backquote': '`', 'key-Minus': '-', 'key-Equal': '=',
-      'key-BracketLeft': '[', 'key-BracketRight': ']', 'key-Backslash': '\\',
-      'key-Semicolon': ';', 'key-Quote': "'", 'key-Comma': ',', 'key-Period': '.',
-      'key-Slash': '/',
-    };
-
-    return entries
-      .filter(([, v]) => v.sampleCount >= 3) // need enough data for confidence
-      .map(([keyId, v]) => {
-        let keyChar = KEY_ID_TO_CHAR[keyId];
-        if (!keyChar) {
-          if (keyId.startsWith('key-Key')) keyChar = keyId.slice(7).toLowerCase();
-          else if (keyId.startsWith('key-Digit')) keyChar = keyId.slice(9);
-          else keyChar = keyId.replace('key-', '').toLowerCase();
-        }
-        return { keyChar, ...v };
-      })
+    return [...valid]
       .sort((a, b) => {
         const scoreA = a.errorRate + (a.avgLatencyMs / maxLatency) * 0.3;
         const scoreB = b.errorRate + (b.avgLatencyMs / maxLatency) * 0.3;
-        return scoreB - scoreA; // descending
+        return scoreB - scoreA;
       })
       .slice(0, 3);
-  }, [heatmapData]);
+  }, [rawHeatmapEntries]);
 
-  const prevStatus = useRef(status);
+  // Refetch server weak-key EWMA after a session finishes submitting (not before POST completes)
+  const prevSubmitStatus = useRef(submitState.status);
   useEffect(() => {
-    if (prevStatus.current === 'running' && status === 'finished') {
-      refetch();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    if (prevSubmitStatus.current === 'submitting' && submitState.status === 'success') {
+      timer = setTimeout(() => { refetch(); }, 1200);
     }
-    prevStatus.current = status;
-  }, [status, refetch]);
+    prevSubmitStatus.current = submitState.status;
+    return () => { if (timer) clearTimeout(timer); };
+  }, [submitState.status, refetch]);
 
   const handleDrill = useCallback(async (type: DrillType) => {
     if (!tokens?.accessToken || weakKeys.length === 0) return;
     setActiveDrill(type);
-    await onLaunchDrill(weakKeys.map((k) => k.keyChar), type);
-    setActiveDrill(null);
+    try {
+      await onLaunchDrill(weakKeys.map((k) => k.keyChar), type);
+    } finally {
+      setActiveDrill(null);
+    }
   }, [tokens, weakKeys, onLaunchDrill]);
 
   const isGuest = !user;
@@ -530,8 +522,7 @@ export default function ForgePanel({
                 <SectionLabel>Heatmap Scale (accuracy)</SectionLabel>
                 <HeatmapLegend />
                 <p className="text-[9px] font-mono text-untyped mt-2 leading-relaxed">
-                  Live heatmap active on the keyboard below. Hover any key for exact stats on
-                  the dashboard.
+                  View the full interactive per-key heatmap and hover stats on your Dashboard.
                 </p>
               </div>
             )}

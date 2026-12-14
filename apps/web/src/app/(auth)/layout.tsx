@@ -1,3 +1,5 @@
+import Link from 'next/link';
+
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-dvh bg-surface flex items-center justify-center px-4 relative overflow-hidden">
@@ -14,10 +16,10 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
       <div className="relative z-10 w-full max-w-md">
         {/* Logo */}
         <div className="text-center mb-8">
-          <a href="/" className="font-mono text-2xl font-bold tracking-tight">
+          <Link href="/" className="font-mono text-2xl font-bold tracking-tight">
             <span className="text-violet-light">Key</span>
             <span className="text-correct">stra</span>
-          </a>
+          </Link>
         </div>
         {children}
       </div>

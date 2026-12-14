@@ -1,13 +1,20 @@
 import { pool } from '../../config/database';
 import { getRankForXp } from '@keystra/shared';
+import { logger } from '../../utils/logger';
 
 export type ArcadeGameId = 'terminal-breach' | 'cadence';
+export type ArcadeRank   = 'S+' | 'S' | 'A' | 'B' | 'C';
+
+export const ALLOWED_DIFFICULTIES_BY_GAME: Record<ArcadeGameId, readonly string[]> = {
+  'terminal-breach': ['easy', 'normal', 'hard', 'insane'],
+  'cadence':         ['chill', 'groove', 'flow', 'metronome'],
+};
 
 export interface ArcadeRunInput {
   gameId:       ArcadeGameId;
   difficulty:   string;
   score:        number;
-  rank:         'S+' | 'S' | 'A' | 'B' | 'C';
+  rank?:        ArcadeRank;
   stageReached: number;
   completed:    boolean;
   wpm:          number;
@@ -18,16 +25,59 @@ export interface ArcadeRunInput {
 
 const DIFFICULTY_XP_MULT: Record<string, number> = {
   // Terminal Breach
-  easy:     1.0,
-  normal:   1.25,
-  hard:     1.55,
-  insane:   2.0,
+  easy:      1.0,
+  normal:    1.25,
+  hard:      1.55,
+  insane:    2.0,
   // Cadence
-  chill:    1.0,
-  groove:   1.25,
-  flow:     1.55,
+  chill:     1.0,
+  groove:    1.25,
+  flow:      1.55,
   metronome: 2.0,
 };
+
+// Plausible upper score caps per difficulty multiplier to block blatant score spoofing
+const MAX_SCORE_BY_DIFFICULTY: Record<string, number> = {
+  easy:      80_000,
+  normal:    120_000,
+  hard:      180_000,
+  insane:    280_000,
+  chill:     80_000,
+  groove:    120_000,
+  flow:      180_000,
+  metronome: 280_000,
+};
+
+/**
+ * Server-authoritative rank calculation — never trust client-submitted rank.
+ */
+export function calculateArcadeRank(input: Pick<
+  ArcadeRunInput,
+  'gameId' | 'completed' | 'stageReached' | 'accuracy' | 'metadata'
+>): ArcadeRank {
+  const accuracy = Math.max(0, Math.min(100, input.accuracy));
+  if (input.gameId === 'cadence') {
+    const rawRhythm = typeof input.metadata?.rhythmScore === 'number'
+      ? Math.max(0, Math.min(100, input.metadata.rhythmScore))
+      : accuracy;
+    const composite = rawRhythm * 0.65 + accuracy * 0.35;
+    if (input.completed && composite >= 95) return 'S+';
+    if (input.completed && composite >= 88) return 'S';
+    if (composite >= 78) return 'A';
+    if (composite >= 65) return 'B';
+    return 'C';
+  }
+
+  // Terminal Breach
+  const traceLeft = typeof input.metadata?.traceRemaining === 'number'
+    ? Math.max(0, Math.min(100, input.metadata.traceRemaining))
+    : 0;
+  if (input.completed && accuracy >= 96 && traceLeft >= 35) return 'S+';
+  if (input.completed && accuracy >= 92) return 'S';
+  if (input.completed || (input.stageReached >= 4 && accuracy >= 88)) return 'A';
+  if (input.stageReached >= 3) return 'B';
+  return 'C';
+}
 
 /**
  * Server-authoritative XP formula for Arcade runs.
@@ -54,7 +104,29 @@ function isMissingTableError(err: unknown): boolean {
 }
 
 export async function submitArcadeRun(userId: string, input: ArcadeRunInput) {
-  const xpEarned = calculateArcadeXp(input);
+  const diffLower    = input.difficulty.toLowerCase();
+  const maxStage     = input.gameId === 'terminal-breach' ? 5 : 3;
+  const stageReached = Math.min(maxStage, Math.max(1, Math.round(input.stageReached)));
+  const maxScore     = MAX_SCORE_BY_DIFFICULTY[diffLower] ?? 120_000;
+  const clampedScore = Math.min(maxScore, Math.max(0, Math.round(input.score)));
+  const clampedWpm   = Math.min(260, Math.max(0, Math.round(input.wpm)));
+  const clampedAcc   = Math.min(100, Math.max(0, Number(input.accuracy.toFixed(2))));
+  const serverRank   = calculateArcadeRank({
+    gameId:       input.gameId,
+    completed:    input.completed,
+    stageReached,
+    accuracy:     clampedAcc,
+    metadata:     input.metadata,
+  });
+
+  const xpEarned = calculateArcadeXp({
+    difficulty: diffLower,
+    score:      clampedScore,
+    stageReached,
+    completed:  input.completed,
+    accuracy:   clampedAcc,
+  });
+
   let runId: string | null = null;
   let persisted = false;
 
@@ -67,14 +139,14 @@ export async function submitArcadeRun(userId: string, input: ArcadeRunInput) {
       [
         userId,
         input.gameId,
-        input.difficulty,
-        Math.round(input.score),
-        input.rank,
-        input.stageReached,
+        diffLower,
+        clampedScore,
+        serverRank,
+        stageReached,
         input.completed,
-        Math.round(input.wpm),
-        Number(input.accuracy.toFixed(2)),
-        Math.round(input.maxCombo),
+        clampedWpm,
+        clampedAcc,
+        Math.min(10_000, Math.max(0, Math.round(input.maxCombo))),
         JSON.stringify(input.metadata ?? {}),
         xpEarned,
       ],
@@ -101,16 +173,21 @@ export async function submitArcadeRun(userId: string, input: ArcadeRunInput) {
         newLevel  = xpRes.rows[0].new_level;
         leveledUp = xpRes.rows[0].leveled_up;
         newRank   = getRankForXp(newXp);
-        await pool.query(`UPDATE users SET rank = $1 WHERE id = $2`, [newRank, userId]);
+        // Keep user_statistics denormalized xp/rank synced (users table has xp & level, not rank)
+        await pool.query(
+          `UPDATE user_statistics SET xp = $1, rank = $2, updated_at = NOW() WHERE user_id = $3`,
+          [newXp, newRank, userId],
+        );
       }
-    } catch {
-      // Non-fatal if gamification function unavailable
+    } catch (err) {
+      logger.warn({ err, userId }, 'Failed to award XP after arcade run');
     }
   }
 
   return {
     runId,
     persisted,
+    rank: serverRank,
     xpEarned,
     newXp,
     newLevel,
@@ -146,7 +223,7 @@ export async function getArcadeLeaderboard(
     const params: unknown[] = [gameId];
     let diffClause = '';
     if (difficulty && difficulty !== 'all') {
-      params.push(difficulty);
+      params.push(difficulty.toLowerCase());
       diffClause = `AND a.difficulty = $${params.length}`;
     }
     params.push(Math.min(50, Math.max(1, limit)));
@@ -168,7 +245,7 @@ export async function getArcadeLeaderboard(
                 a.created_at
          FROM arcade_scores a
          JOIN users u ON u.id = a.user_id
-         WHERE a.game_id = $1 ${diffClause}
+         WHERE a.game_id = $1 AND u.is_active = true ${diffClause}
          ORDER BY a.user_id, a.score DESC, a.created_at ASC
        )
        SELECT * FROM ranked

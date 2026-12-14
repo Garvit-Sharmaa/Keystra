@@ -14,10 +14,11 @@ import {
 import type { KeystrokeEvent } from '@keystra/shared';
 
 interface BucketPoint {
-  sec:    number;
-  wpm:    number;
-  rawWpm: number;
-  errors: number | null;
+  sec:        number;
+  wpm:        number;
+  rawWpm:     number;
+  errors:     number | null;
+  errorCount: number;
 }
 
 export const SessionResultsChart = React.memo(function SessionResultsChart({
@@ -55,6 +56,7 @@ export const SessionResultsChart = React.memo(function SessionResultsChart({
         wpm,
         rawWpm,
         errors: b.errors > 0 ? wpm : null,
+        errorCount: b.errors,
       });
     }
     return points;
@@ -106,6 +108,13 @@ export const SessionResultsChart = React.memo(function SessionResultsChart({
                 fontFamily: 'JetBrains Mono, monospace',
               }}
               labelFormatter={(v) => `${v}s`}
+              formatter={(value, name, item) => {
+                if (name === 'Error') {
+                  const cnt = (item?.payload as BucketPoint | undefined)?.errorCount ?? 1;
+                  return [`${cnt} ${cnt === 1 ? 'error' : 'errors'}`, 'Errors'];
+                }
+                return [value, name];
+              }}
             />
             <Line
               type="monotone"

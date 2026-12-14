@@ -46,8 +46,8 @@ const CustomDot = ({ cx, cy, payload, bestWpm }: any) => {
   if (payload.wpm !== bestWpm) return null;
   return (
     <g>
-      <circle cx={cx} cy={cy} r={5} fill="#a78bfa" stroke="#0d0d14" strokeWidth={2} />
-      <circle cx={cx} cy={cy} r={9} fill="none" stroke="#a78bfa" strokeWidth={1} opacity={0.4} />
+      <circle cx={cx} cy={cy} r={5} fill="#8b5cf6" stroke="var(--surface-1)" strokeWidth={2} />
+      <circle cx={cx} cy={cy} r={9} fill="none" stroke="#8b5cf6" strokeWidth={1} opacity={0.45} />
     </g>
   );
 };
@@ -76,45 +76,46 @@ const WpmChart = React.memo(function WpmChart({ data, bestWpm }: WpmChartProps) 
 
         <CartesianGrid
           strokeDasharray="3 3"
-          stroke="rgba(255,255,255,0.04)"
+          stroke="rgba(148,163,184,0.2)"
           vertical={false}
         />
 
         <XAxis
           dataKey="sessionIndex"
-          tick={{ fill: '#3d3d5c', fontSize: 11, fontFamily: 'JetBrains Mono' }}
+          tick={{ fill: '#64748b', fontSize: 11, fontFamily: 'JetBrains Mono' }}
           axisLine={false}
           tickLine={false}
           tickFormatter={(v) => `#${v}`}
         />
         <YAxis
           domain={['auto', 'auto']}
-          tick={{ fill: '#3d3d5c', fontSize: 11, fontFamily: 'JetBrains Mono' }}
+          tick={{ fill: '#64748b', fontSize: 11, fontFamily: 'JetBrains Mono' }}
           axisLine={false}
           tickLine={false}
           tickFormatter={(v) => `${v}`}
           width={36}
         />
 
-        <Tooltip content={<CustomTooltip />} cursor={{ stroke: '#a78bfa', strokeWidth: 1, strokeDasharray: '4 4' }} />
+        <Tooltip content={<CustomTooltip />} cursor={{ stroke: '#8b5cf6', strokeWidth: 1, strokeDasharray: '4 4' }} />
 
         {/* Average line */}
         <ReferenceLine
           y={avgWpm}
-          stroke="#4c1d95"
+          stroke="#7c3aed"
+          strokeOpacity={0.55}
           strokeDasharray="6 3"
-          label={{ value: `avg ${avgWpm}`, fill: '#6b7280', fontSize: 10, fontFamily: 'JetBrains Mono', position: 'insideTopRight' }}
+          label={{ value: `avg ${avgWpm}`, fill: '#64748b', fontSize: 10, fontFamily: 'JetBrains Mono', position: 'insideTopRight' }}
         />
 
         {/* WPM area */}
         <Area
           type="monotone"
           dataKey="wpm"
-          stroke="#a78bfa"
+          stroke="#8b5cf6"
           strokeWidth={2}
           fill="url(#wpmGradient)"
           dot={<CustomDot bestWpm={bestWpm} />}
-          activeDot={{ r: 4, fill: '#a78bfa', stroke: '#0d0d14', strokeWidth: 2 }}
+          activeDot={{ r: 4, fill: '#8b5cf6', stroke: 'var(--surface-1)', strokeWidth: 2 }}
           isAnimationActive={true}
           animationDuration={600}
           animationEasing="ease-out"

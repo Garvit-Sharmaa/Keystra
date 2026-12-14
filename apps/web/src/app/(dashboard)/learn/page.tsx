@@ -120,16 +120,24 @@ function LearnContent() {
 
   useEffect(() => { fetchProgress(); }, [fetchProgress]);
 
+  const autoLaunchHandledRef = useRef<string | null>(null);
   useEffect(() => {
-    if (autoLaunch && !isLoading && !isLaunching && !startingId && !pendingChapter) {
-      const lesson = curriculum.find((l) => l.chapters.some((c) => c.id === autoLaunch));
-      const chapter = lesson?.chapters.find((c) => c.id === autoLaunch);
+    if (!autoLaunch || isLoading || isLaunching || startingId || pendingChapter) return;
+    if (autoLaunchHandledRef.current === autoLaunch) return;
 
-      if (lesson && chapter && !lesson.isLocked) {
-        // Clean URL so it doesn't loop
-        router.replace('/learn');
-        handleChapterStart(chapter, lesson);
-      }
+    const lesson  = curriculum.find((l) => l.chapters.some((c) => c.id === autoLaunch));
+    const chapter = lesson?.chapters.find((c) => c.id === autoLaunch);
+
+    autoLaunchHandledRef.current = autoLaunch;
+    if (lesson && chapter && !lesson.isLocked) {
+      // Launch directly without racing router.replace('/learn') against router.push('/practice?...')
+      handleChapterStart(chapter, lesson);
+    } else {
+      router.replace('/learn');
+      setToast({
+        type: 'fail',
+        message: 'Complete the previous Boss Test first to unlock that chapter.',
+      });
     }
   }, [autoLaunch, isLoading, isLaunching, startingId, pendingChapter, curriculum, router]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -207,13 +215,17 @@ function LearnContent() {
   }, [curriculum, initSession, router]);
 
   const handleChapterStart = useCallback((chapter: Chapter, lesson: Lesson) => {
+    if (!useUserStore.getState().tokens?.accessToken) {
+      router.push('/login?next=%2Flearn');
+      return;
+    }
     if (chapter.type === 'test') {
       setPendingChapter(chapter);
       setPendingLesson(lesson);
     } else {
       void launchChapter(chapter, lesson, 'easy');
     }
-  }, [launchChapter]);
+  }, [launchChapter, router]);
 
   const handleDifficultyConfirm = useCallback(async (difficulty: Difficulty) => {
     if (!pendingChapter || !pendingLesson) return;
@@ -285,7 +297,7 @@ function LearnContent() {
         <div className="mb-6 glass border border-violet/20 rounded-2xl px-5 py-3
                         flex items-center justify-between gap-4">
           <p className="text-sm text-muted font-mono">
-            Sign in to save chapter progress across devices.
+            Sign in to unlock Academy chapters and save progress across devices.
           </p>
           <button
             onClick={() => router.push('/login')}

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import {
   useTypingStore,
   selectStatus,
@@ -27,9 +27,14 @@ export function useSessionSubmit(): SubmitState {
   const setSubmitState = useTypingStore((s) => s.setSubmitState);
   const tokens         = useUserStore(selectTokens);
   const invalidate     = useAnalyticsStore((s) => s.invalidate);
+  const prevStatusRef  = useRef(status);
 
   useEffect(() => {
+    const wasRunning = prevStatusRef.current === 'running';
+    prevStatusRef.current = status;
+
     if (status !== 'finished' || !results) return;
+    if (!wasRunning) return; // Never submit stale guest/previous sessions already finished on mount
     if (lastSubmittedResultsRef.current === results) return;
     if (!tokens?.accessToken) return;
 
@@ -93,16 +98,22 @@ export function useSessionSubmit(): SubmitState {
     };
 
     sessionsApi.submit(payload, tokens.accessToken)
-      .then(({ xpGained, isFlagged, sessionId, unlockedAchievements }) => {
+      .then(({ xpGained, isFlagged, sessionId, unlockedAchievements, newXp, newRank }) => {
+        // Ignore stale resolution if user already restarted into a new session
+        if (useTypingStore.getState().results !== results) return;
         setSubmitState({
           status:    isFlagged ? 'flagged' : 'success',
           xpGained,
           sessionId,
           unlockedAchievements: unlockedAchievements ?? [],
         });
+        if (newXp !== undefined || newRank !== undefined) {
+          useUserStore.getState().updateUserProgress({ xp: newXp, rank: newRank });
+        }
         invalidate();
       })
       .catch((err: ApiError | Error) => {
+        if (useTypingStore.getState().results !== results) return;
         // Clear dedupe guard on error so user/retry can re-attempt if needed
         lastSubmittedResultsRef.current = null;
         setSubmitState({

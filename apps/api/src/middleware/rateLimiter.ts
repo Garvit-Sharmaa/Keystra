@@ -90,3 +90,21 @@ export const sessionSubmitLimiter = createHybridLimiter({
   keyFn:     (req) => req.user?.sub ?? req.ip ?? 'unknown',
 });
 
+export const arcadeSubmitLimiter = createHybridLimiter({
+  prefix:    'arcade-submit',
+  windowSec: 5 * 60,
+  max:       15,
+  message:   'Too many arcade submissions. Please wait a moment.',
+  code:      'ARCADE_RATE_LIMIT',
+  keyFn:     (req) => req.user?.sub ?? req.ip ?? 'unknown',
+});
+
+export const raceCreateLimiter = createHybridLimiter({
+  prefix:    'race-create',
+  windowSec: 5 * 60,
+  max:       15,
+  message:   'Too many race rooms created. Slow down.',
+  code:      'RACE_RATE_LIMIT',
+  keyFn:     (req) => req.user?.sub ?? req.ip ?? 'unknown',
+});
+

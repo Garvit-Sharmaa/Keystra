@@ -11,10 +11,11 @@ interface LoginInput    { email: string; password: string; }
 // Valid 60-character bcrypt hash used for constant-time rejection when user doesn't exist
 const DUMMY_BCRYPT_HASH = '$2b$12$C6UzMDM.H6dfI/f/IKxGhu6N.8B1Q9g2F6y8J5L2pK1N7r9S4t6u2';
 
-let hasRefreshTokensTableCache: boolean | null = null;
+// Only cache `true` (once table exists it won't disappear); never cache `false` on transient DB error
+let refreshTokensTableConfirmed = false;
 
 async function hasRefreshTokensTable(): Promise<boolean> {
-  if (hasRefreshTokensTableCache !== null) return hasRefreshTokensTableCache;
+  if (refreshTokensTableConfirmed) return true;
   try {
     const { rows } = await pool.query<{ exists: boolean }>(
       `SELECT EXISTS (
@@ -22,11 +23,14 @@ async function hasRefreshTokensTable(): Promise<boolean> {
           WHERE table_schema = 'public' AND table_name = 'refresh_tokens'
        ) AS exists`,
     );
-    hasRefreshTokensTableCache = Boolean(rows[0]?.exists);
+    if (rows[0]?.exists) {
+      refreshTokensTableConfirmed = true;
+      return true;
+    }
+    return false;
   } catch {
-    hasRefreshTokensTableCache = false;
+    return false;
   }
-  return hasRefreshTokensTableCache;
 }
 
 export async function persistRefreshToken(
@@ -159,39 +163,90 @@ export async function refreshTokens(
   rawRefreshToken?: string,
   jti?: string,
 ): Promise<AuthTokens> {
-  // Stateful token rotation & reuse detection when migration 012 is applied
-  if (jti && rawRefreshToken && (await hasRefreshTokensTable())) {
-    const { rows: tokRows } = await pool.query<{
-      user_id: string; token_hash: string; revoked_at: Date | null; expires_at: Date;
-    }>(
-      `SELECT user_id, token_hash, revoked_at, expires_at
-         FROM refresh_tokens
-        WHERE jti = $1
-        LIMIT 1`,
-      [jti],
-    );
+  const stateful = await hasRefreshTokensTable();
 
-    const record = tokRows[0];
-    if (!record || record.user_id !== userId || record.token_hash !== hashToken(rawRefreshToken)) {
+  if (stateful) {
+    if (!jti || !rawRefreshToken) {
       throw createError('Invalid refresh token', 401, 'INVALID_REFRESH');
     }
 
-    if (record.revoked_at) {
-      // Reuse of an already-rotated token → revoke all active tokens for this user
-      await pool.query(
-        'UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL',
+    const tokenDigest = hashToken(rawRefreshToken);
+
+    // Atomic single-use revocation + user lookup inside a transaction to eliminate TOCTOU races
+    return withTransaction(async (client) => {
+      const revoked = await client.query<{ jti: string }>(
+        `UPDATE refresh_tokens
+            SET revoked_at = NOW()
+          WHERE jti = $1
+            AND user_id = $2
+            AND token_hash = $3
+            AND revoked_at IS NULL
+            AND expires_at > NOW()
+          RETURNING jti`,
+        [jti, userId, tokenDigest],
+      );
+
+      if (revoked.rows.length === 0) {
+        const { rows: tokRows } = await client.query<{
+          user_id: string; token_hash: string; revoked_at: Date | null; expires_at: Date;
+        }>(
+          `SELECT user_id, token_hash, revoked_at, expires_at
+             FROM refresh_tokens
+            WHERE jti = $1
+            LIMIT 1`,
+          [jti],
+        );
+
+        const record = tokRows[0];
+        if (!record || record.user_id !== userId || record.token_hash !== tokenDigest) {
+          throw createError('Invalid refresh token', 401, 'INVALID_REFRESH');
+        }
+
+        if (record.revoked_at) {
+          // Reuse of an already-rotated token → revoke all active tokens for this user
+          await client.query(
+            'UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL',
+            [userId],
+          );
+          throw createError('Refresh token reuse detected — please sign in again', 401, 'TOKEN_REUSE_DETECTED');
+        }
+
+        throw createError('Refresh token expired', 401, 'INVALID_REFRESH');
+      }
+
+      const { rows } = await client.query<{
+        id: string; email: string; username: string; xp: number;
+      }>(
+        `SELECT u.id, u.email, u.username, COALESCE(u.xp, 0) AS xp
+         FROM users u
+         WHERE u.id = $1 AND u.is_active = true`,
         [userId],
       );
-      throw createError('Refresh token reuse detected — please sign in again', 401, 'TOKEN_REUSE_DETECTED');
-    }
+      if (!rows.length) throw createError('User not found', 404, 'NOT_FOUND');
 
-    if (record.expires_at.getTime() <= Date.now()) {
-      throw createError('Refresh token expired', 401, 'INVALID_REFRESH');
-    }
+      const user = rows[0];
+      const issued = issueTokenPair({
+        id:       user.id,
+        email:    user.email,
+        username: user.username,
+        rank:     getRankForXp(user.xp),
+      });
 
-    await revokeRefreshToken(jti);
+      await client.query(
+        `INSERT INTO refresh_tokens (jti, user_id, token_hash, expires_at)
+         VALUES ($1, $2, $3, $4)`,
+        [issued.refreshJti, user.id, hashToken(issued.refreshToken), issued.refreshExpiresAt],
+      );
+
+      return {
+        accessToken:  issued.accessToken,
+        refreshToken: issued.refreshToken,
+        expiresIn:    issued.expiresIn,
+      };
+    });
   }
 
+  // Fallback before migration 012 is applied
   const { rows } = await pool.query<{
     id: string; email: string; username: string; xp: number;
   }>(
@@ -210,7 +265,6 @@ export async function refreshTokens(
     username: user.username,
     rank:     getRankForXp(user.xp),
   });
-  await persistRefreshToken(user.id, issued.refreshJti, issued.refreshToken, issued.refreshExpiresAt);
 
   return {
     accessToken:  issued.accessToken,

@@ -1,8 +1,17 @@
 'use client';
-import React, { useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useAuth } from '@/hooks/useAuth';
+import { useSearchParams } from 'next/navigation';
+import { useAuth, sanitizeNextPath } from '@/hooks/useAuth';
 import { ApiError } from '@/lib/api';
+
+const OAUTH_ERROR_MESSAGES: Record<string, string> = {
+  OAuthFailed:             'OAuth sign-in was cancelled or failed. Please try again.',
+  InvalidOAuthState:       'OAuth security check expired. Please try signing in again.',
+  InvalidOAuthTokens:      'Could not complete OAuth login. Please try again.',
+  OAuthProfileFetchFailed: 'Signed in with provider, but failed to load profile. Please retry.',
+  OAUTH_EMAIL_UNVERIFIED:  'Please verify your email address on GitHub/Google before linking it to your account.',
+};
 
 function AuthInput({
   id, label, type, value, onChange, placeholder, autoComplete,
@@ -27,24 +36,33 @@ function AuthInput({
   );
 }
 
-export default function LoginPage() {
-  const { login } = useAuth();
+function LoginFormContent() {
+  const { login }    = useAuth();
+  const searchParams = useSearchParams();
+  const nextPath     = sanitizeNextPath(searchParams.get('next'), '/dashboard');
+  const queryError   = searchParams.get('error');
+
   const [email,    setEmail]    = useState('');
   const [password, setPassword] = useState('');
   const [error,    setError]    = useState('');
   const [loading,  setLoading]  = useState(false);
+
+  useEffect(() => {
+    if (queryError) {
+      setError(OAUTH_ERROR_MESSAGES[queryError] ?? `Authentication failed (${queryError}). Please try again.`);
+    }
+  }, [queryError]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setLoading(true);
     try {
-      await login(email, password);
+      await login(email, password, nextPath);
     } catch (err: any) {
-      // instanceof can be flaky during HMR or across chunks; use name or fallback to message
-      const isApiError = err instanceof ApiError || err?.name === 'ApiError';
+      const isApiError     = err instanceof ApiError || err?.name === 'ApiError';
       const isNetworkError = err instanceof TypeError && err.message.includes('fetch');
-      
+
       if (isApiError) {
         setError(err.message);
       } else if (isNetworkError) {
@@ -129,5 +147,17 @@ export default function LoginPage() {
         </Link>
       </p>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={
+      <div className="glass rounded-2xl p-8 flex items-center justify-center min-h-[340px]">
+        <div className="w-6 h-6 border-2 border-violet/40 border-t-violet rounded-full animate-spin" />
+      </div>
+    }>
+      <LoginFormContent />
+    </Suspense>
   );
 }

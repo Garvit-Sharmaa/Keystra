@@ -471,8 +471,9 @@ export interface CadenceDifficultyConfig {
   perfectWindowMs:  number;
   greatWindowMs:    number;
   goodWindowMs:     number;
-  beatsPerNote:     number; // 1 = every beat, 0.5 = half-beat (8th notes)
-  totalNotes:       number; // total prompts across 3 acts
+  charStepBeats:    number; // beat fraction per character note
+  wordGapBeats:     number; // breathing rest between word ribbons
+  wordCount:        number; // total words across 3 acts
   scoreMultiplier:  number;
   accent:           string;
 }
@@ -481,48 +482,52 @@ export const CADENCE_DIFFICULTIES: Record<CadenceDifficultyId, CadenceDifficulty
   chill: {
     id: 'chill',
     label: 'Chill',
-    description: 'Generous timing window, smooth 1-beat flow.',
+    description: 'Generous timing window, smooth 8th-note flow with wide phrase gaps.',
     perfectWindowMs: 115,
     greatWindowMs: 195,
     goodWindowMs: 280,
-    beatsPerNote: 2,
-    totalNotes: 32,
+    charStepBeats: 0.5,
+    wordGapBeats: 1.5,
+    wordCount: 14,
     scoreMultiplier: 1.0,
     accent: '#10b981',
   },
   groove: {
     id: 'groove',
     label: 'Groove',
-    description: 'Tighter rhythm window with rhythmic words.',
+    description: 'Tighter 8th-note groove with rhythmic words across 3 acts.',
     perfectWindowMs: 90,
     greatWindowMs: 160,
     goodWindowMs: 235,
-    beatsPerNote: 1.5,
-    totalNotes: 42,
+    charStepBeats: 0.5,
+    wordGapBeats: 1.0,
+    wordCount: 18,
     scoreMultiplier: 1.35,
     accent: '#38bdf8',
   },
   flow: {
     id: 'flow',
     label: 'Flowstate',
-    description: 'Pro beat lock — fast steady groove across 3 acts.',
+    description: 'Pro triplet beat lock — fast steady momentum across 3 acts.',
     perfectWindowMs: 70,
     greatWindowMs: 130,
     goodWindowMs: 195,
-    beatsPerNote: 1,
-    totalNotes: 54,
+    charStepBeats: 1 / 3,
+    wordGapBeats: 1.0,
+    wordCount: 22,
     scoreMultiplier: 1.8,
     accent: '#a855f7',
   },
   metronome: {
     id: 'metronome',
     label: 'Metronome',
-    description: 'Razor-sharp ±55ms Perfect window. Pure precision.',
+    description: 'Razor-sharp 16th-note ±55ms Perfect window. Pure precision.',
     perfectWindowMs: 55,
     greatWindowMs: 105,
     goodWindowMs: 160,
-    beatsPerNote: 1,
-    totalNotes: 64,
+    charStepBeats: 0.25,
+    wordGapBeats: 1.0,
+    wordCount: 24,
     scoreMultiplier: 2.4,
     accent: '#f43f5e',
   },
@@ -565,9 +570,13 @@ export function generateCadenceSequence(difficulty: CadenceDifficultyId, count: 
   return out;
 }
 
-// ── LocalStorage Personal Best Fallback ─────────────────────────────────────
+// ── LocalStorage Personal Best Fallback (scoped per userId) ─────────────────
 
-const LOCAL_KEY = 'keystra-arcade-local-bests-v1';
+const LOCAL_KEY_PREFIX = 'keystra-arcade-local-bests-v2:';
+
+function scopedStorageKey(userId?: string | null): string {
+  return `${LOCAL_KEY_PREFIX}${userId || 'guest'}`;
+}
 
 export interface LocalArcadeBest {
   bestScore:    number;
@@ -584,10 +593,12 @@ const RANK_ORDER: Record<string, number> = { 'S+': 5, S: 4, A: 3, B: 2, C: 1 };
 export function saveLocalArcadeBest(
   gameId: 'terminal-breach' | 'cadence',
   run: { score: number; rank: string; stageReached: number; completed: boolean; wpm: number; maxCombo: number },
+  userId?: string | null,
 ): void {
   if (typeof window === 'undefined') return;
   try {
-    const raw = localStorage.getItem(LOCAL_KEY);
+    const key = scopedStorageKey(userId);
+    const raw = localStorage.getItem(key);
     const map: Record<string, LocalArcadeBest> = raw ? JSON.parse(raw) : {};
     const prev = map[gameId];
     const bestRank =
@@ -604,16 +615,16 @@ export function saveLocalArcadeBest(
       runsPlayed:   (prev?.runsPlayed ?? 0) + 1,
       clears:       (prev?.clears ?? 0) + (run.completed ? 1 : 0),
     };
-    localStorage.setItem(LOCAL_KEY, JSON.stringify(map));
+    localStorage.setItem(key, JSON.stringify(map));
   } catch {
     // ignore storage quota errors
   }
 }
 
-export function loadLocalArcadeBests(): Record<string, LocalArcadeBest> {
+export function loadLocalArcadeBests(userId?: string | null): Record<string, LocalArcadeBest> {
   if (typeof window === 'undefined') return {};
   try {
-    const raw = localStorage.getItem(LOCAL_KEY);
+    const raw = localStorage.getItem(scopedStorageKey(userId));
     return raw ? JSON.parse(raw) : {};
   } catch {
     return {};

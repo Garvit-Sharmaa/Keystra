@@ -19,10 +19,11 @@ import {
   type ArcadeLeaderboardItem,
 } from '@/lib/api';
 import { loadLocalArcadeBests } from '@/lib/arcadeCorpus';
-import { useUserStore, selectTokens } from '@/store/userStore';
+import { useUserStore, selectTokens, selectUser } from '@/store/userStore';
 
 export default function ArcadeHubPage() {
   const token = useUserStore(selectTokens)?.accessToken;
+  const user  = useUserStore(selectUser);
 
   const [bests, setBests]               = useState<Record<string, ArcadeGameBest>>({});
   const [boardGame, setBoardGame]       = useState<ArcadeGameId>('terminal-breach');
@@ -30,9 +31,9 @@ export default function ArcadeHubPage() {
   const [entries, setEntries]           = useState<ArcadeLeaderboardItem[]>([]);
   const [loadingBoard, setLoadingBoard] = useState(true);
 
-  // Load personal bests (merge local fallback + server summary)
+  // Load personal bests (merge user-scoped local fallback + server summary)
   useEffect(() => {
-    const local = loadLocalArcadeBests();
+    const local = loadLocalArcadeBests(user?.id);
     const merged: Record<string, ArcadeGameBest> = {};
     for (const [k, v] of Object.entries(local)) {
       merged[k] = {
@@ -73,7 +74,7 @@ export default function ArcadeHubPage() {
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, user?.id]);
 
   // Load Arcade Leaderboard
   useEffect(() => {
@@ -135,11 +136,11 @@ export default function ArcadeHubPage() {
       {/* Featured Game Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         {/* Card 1: Terminal Breach */}
-        <div className="group relative rounded-2xl border border-emerald-500/30 bg-surface-2/70 p-6 flex flex-col justify-between gap-5 hover:border-emerald-400/60 transition-all overflow-hidden">
+        <div className="group relative rounded-2xl border border-emerald-500/35 bg-surface-1 p-6 flex flex-col justify-between gap-5 hover:border-emerald-500/70 transition-all overflow-hidden shadow-card">
           <div className="absolute -top-16 -right-16 w-48 h-48 rounded-full bg-emerald-500/10 blur-3xl pointer-events-none" />
           <div className="space-y-3 relative">
             <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-bold">
+              <span className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-400 text-xs font-bold">
                 <Terminal size={14} /> CYBER HEIST
               </span>
               <span className="text-[11px] text-muted">5 Stages · 8 Languages</span>
@@ -166,7 +167,7 @@ export default function ArcadeHubPage() {
             <div className="grid grid-cols-3 gap-2 pt-3 border-t border-surface-3/70 text-xs">
               <div>
                 <div className="text-[10px] text-untyped">BEST SCORE</div>
-                <div className="font-bold text-emerald-400">
+                <div className="font-bold text-emerald-600 dark:text-emerald-400">
                   {breachBest ? breachBest.bestScore.toLocaleString() : '—'}
                 </div>
               </div>
@@ -187,7 +188,8 @@ export default function ArcadeHubPage() {
             <Link
               href="/arcade/terminal-breach"
               className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-bold
-                         bg-emerald-500 text-slate-950 hover:bg-emerald-400 transition-all"
+                         bg-emerald-600 dark:bg-emerald-500 text-white dark:text-slate-950
+                         hover:bg-emerald-500 dark:hover:bg-emerald-400 transition-all"
             >
               <Zap size={14} /> Launch Terminal Breach <ChevronRight size={14} />
             </Link>
@@ -195,7 +197,7 @@ export default function ArcadeHubPage() {
         </div>
 
         {/* Card 2: Cadence */}
-        <div className="group relative rounded-2xl border border-violet/35 bg-surface-2/70 p-6 flex flex-col justify-between gap-5 hover:border-violet-light/60 transition-all overflow-hidden">
+        <div className="group relative rounded-2xl border border-violet/35 bg-surface-1 p-6 flex flex-col justify-between gap-5 hover:border-violet-light/60 transition-all overflow-hidden shadow-card">
           <div className="absolute -top-16 -right-16 w-48 h-48 rounded-full bg-violet/15 blur-3xl pointer-events-none" />
           <div className="space-y-3 relative">
             <div className="flex items-center justify-between">
@@ -232,7 +234,7 @@ export default function ArcadeHubPage() {
               </div>
               <div>
                 <div className="text-[10px] text-untyped">MAX COMBO</div>
-                <div className="font-bold text-amber-400">
+                <div className="font-bold text-amber-600 dark:text-amber-400">
                   {cadenceBest ? `${cadenceBest.bestCombo}x` : '—'}
                 </div>
               </div>
@@ -256,10 +258,10 @@ export default function ArcadeHubPage() {
       </div>
 
       {/* Arcade Leaderboard */}
-      <section className="rounded-2xl border border-surface-3 bg-surface-2/60 p-5 space-y-4">
+      <section className="rounded-2xl border border-surface-3 bg-surface-1 p-5 space-y-4 shadow-card">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <Crown size={16} className="text-amber-400" />
+            <Crown size={16} className="text-amber-500" />
             <h2 className="text-sm font-bold text-correct">Arcade High Scores</h2>
           </div>
 
@@ -272,7 +274,7 @@ export default function ArcadeHubPage() {
                 }}
                 className={`px-3 py-1 rounded-md transition-colors ${
                   boardGame === 'terminal-breach'
-                    ? 'bg-emerald-500/20 text-emerald-400 font-semibold'
+                    ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 font-semibold'
                     : 'text-muted hover:text-correct'
                 }`}
               >
@@ -348,10 +350,10 @@ export default function ArcadeHubPage() {
                         <span className="ml-1.5 text-[10px] text-violet-light">(you)</span>
                       )}
                     </td>
-                    <td className="py-2.5 pr-3 font-bold text-emerald-400">
+                    <td className="py-2.5 pr-3 font-bold text-emerald-600 dark:text-emerald-400">
                       {row.score.toLocaleString()}
                     </td>
-                    <td className="py-2.5 pr-3 font-bold text-amber-400">{row.rank}</td>
+                    <td className="py-2.5 pr-3 font-bold text-amber-600 dark:text-amber-400">{row.rank}</td>
                     <td className="py-2.5 pr-3 capitalize text-muted">{row.difficulty}</td>
                     <td className="py-2.5 pr-3 text-correct">{row.wpm}</td>
                     <td className="py-2.5 pr-3 text-muted">{row.accuracy}%</td>

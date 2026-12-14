@@ -221,10 +221,10 @@ export function generateSessionText(
     }
   }
 
-  // Enhance specialized lessons (Numbers, Shift Mastery, Advanced Symbols) with real target tokens
-  const isNumberLesson = config.id === 'lesson-11-numbers' || config.targetKeys.some((k) => /^[0-9]$/.test(k));
-  const isShiftLesson  = config.id === 'lesson-12-shift'   || config.targetKeys.some((k) => /^[A-Z]$/.test(k));
-  const isSymbolLesson = config.id === 'lesson-13-symbols' || config.targetKeys.some((k) => /[!@#$%^&*()_+[\]{};:'",.<>/?\\|-]/.test(k) && config.id.includes('symbol'));
+  // Enhance specialized lessons strictly by config.id (never mutate lesson-10-mastery when weak keys include digits/caps)
+  const isNumberLesson = config.id === 'lesson-11-numbers';
+  const isShiftLesson  = config.id === 'lesson-12-shift';
+  const isSymbolLesson = config.id === 'lesson-13-symbols';
 
   if (isNumberLesson) {
     const nums = shuffle([...NUMBER_TOKENS]);

@@ -58,7 +58,7 @@ async function bootstrap(): Promise<void> {
   // The QStash webhook endpoint is live at POST /api/webhooks/process-session
   // the moment the server starts accepting connections.
   const app  = createApp();
-  const port = env.API_PORT;
+  const port = env.PORT ?? env.API_PORT;
 
   const server = app.listen(port, () => {
     logger.info(`✅ API server listening on http://localhost:${port}`);

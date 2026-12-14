@@ -332,6 +332,7 @@ export class CadenceAudioEngine {
   }
 
   public start(): number {
+    this.disconnectNodes();
     const ctx = getArcadeAudioContext();
     this.ctx = ctx;
     this.running = true;
@@ -358,19 +359,32 @@ export class CadenceAudioEngine {
     return this.startTime;
   }
 
+  private disconnectNodes(): void {
+    try { this.masterGain?.disconnect(); } catch { /* ignore */ }
+    try { this.analyser?.disconnect(); } catch { /* ignore */ }
+    this.masterGain = null;
+    this.analyser   = null;
+  }
+
   public stop(): void {
     this.running = false;
     if (this.timerId !== null) {
       window.clearInterval(this.timerId);
       this.timerId = null;
     }
-    if (this.masterGain && this.ctx) {
+    const mg = this.masterGain;
+    const an = this.analyser;
+    if (mg && this.ctx) {
       try {
-        this.masterGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.03);
-      } catch {
-        // ignore cleanup error
-      }
+        mg.gain.setTargetAtTime(0, this.ctx.currentTime, 0.02);
+      } catch { /* ignore */ }
+      window.setTimeout(() => {
+        try { mg.disconnect(); } catch { /* ignore */ }
+        try { an?.disconnect(); } catch { /* ignore */ }
+      }, 90);
     }
+    this.masterGain = null;
+    this.analyser   = null;
   }
 
   public playHitFeedback(judgment: HitJudgment): void {
@@ -403,10 +417,21 @@ export class CadenceAudioEngine {
   private scheduler(): void {
     if (!this.running || !this.ctx || !this.masterGain) return;
     const stepDur = this.getBeatDurationSec() / 4; // 16th-note resolution
-    while (this.nextStepTime < this.ctx.currentTime + 0.12) {
+    const now     = this.ctx.currentTime;
+
+    // If browser tab was backgrounded and setInterval throttled, snap forward to avoid audio blast
+    if (this.nextStepTime < now - stepDur * 2) {
+      const skipped = Math.floor((now - this.nextStepTime) / stepDur);
+      this.nextStepTime += skipped * stepDur;
+      this.currentStep = (this.currentStep + skipped) % 16;
+    }
+
+    let scheduled = 0;
+    while (this.nextStepTime < now + 0.12 && scheduled < 8) {
       this.scheduleStep(this.currentStep, this.nextStepTime, stepDur);
       this.nextStepTime += stepDur;
       this.currentStep = (this.currentStep + 1) % 16;
+      scheduled++;
     }
   }
 

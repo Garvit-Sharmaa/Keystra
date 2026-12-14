@@ -18,8 +18,8 @@ import { getLessonById } from '../src/services/lesson/curriculum';
 import { generateSessionPayload } from '../src/services/lesson/generationEngine';
 import { MASTER_DICTIONARY } from '../src/data/dictionary';
 import { createOAuthExchangeCode, consumeOAuthExchangeCode } from '../src/modules/auth/oauthCodeStore';
-import { createRaceRoom, joinRaceRoom, updateRaceProgress } from '../src/modules/race/race.service';
-import { calculateArcadeXp } from '../src/modules/arcade/arcade.service';
+import { createRaceRoom, createRaceRoomWithAuth, joinRaceRoom, updateRaceProgress } from '../src/modules/race/race.service';
+import { calculateArcadeXp, calculateArcadeRank } from '../src/modules/arcade/arcade.service';
 
 // ── 1. Anti-Cheat Suite ──────────────────────────────────────────────────────
 
@@ -255,4 +255,86 @@ test('arcade.service: calculateArcadeXp rewards completion, scales with difficul
   assert.ok(easyClear > 0 && easyClear <= 350);
   assert.ok(insaneClear > easyClear, `Expected insane XP (${insaneClear}) > easy XP (${easyClear})`);
   assert.ok(insaneClear <= 350, 'XP should be capped at 350');
+});
+
+// ── 7. Full-Stack Audit Regression Tests ─────────────────────────────────────
+
+test('antiCheat: catches duration inflation mismatch against keystroke span', () => {
+  const events = makeHumanEvents(25);
+  const realSpan = events[events.length - 1]!.timestamp;
+  const inflatedDurationMs = realSpan * 6 + 60_000; // massively inflated for XP
+  const wpm = Math.round((25 / 5) / (inflatedDurationMs / 60_000));
+  const payload: SessionSubmitPayload = {
+    config: { mode: 'words', duration: 0, wordCount: 5, language: 'english' },
+    results: {
+      wpm,
+      rawWpm: wpm,
+      accuracy: 100,
+      correctWords: 5,
+      totalWords: 5,
+      correctChars: 25,
+      totalChars: 25,
+      durationMs: inflatedDurationMs,
+    },
+    keystrokeEvents: events,
+  };
+  const res = validateSession(payload);
+  assert.equal(res.passed, false);
+  assert.match(res.flagReason ?? '', /duration_span_mismatch/);
+});
+
+test('generationEngine: lesson-10-mastery with weak digit/capital keys does not inject number tokens', () => {
+  const cfg = getLessonById('lesson-10-mastery')!;
+  const res = generateSessionPayload({
+    config: { ...cfg, targetKeys: ['9', 'A', 'q'] },
+    dictionary: [...MASTER_DICTIONARY],
+    weakKeyChars: ['9', 'A', 'q'],
+  });
+  const hasDigits = res.words.some((w) => /[0-9]/.test(w));
+  assert.equal(hasDigits, false, `lesson-10-mastery should never inject number tokens, got: ${res.text}`);
+});
+
+test('arcade.service: calculateArcadeRank computes authoritative ranks for both games', () => {
+  assert.equal(
+    calculateArcadeRank({ gameId: 'terminal-breach', completed: true, stageReached: 5, accuracy: 97, metadata: { traceRemaining: 50 } }),
+    'S+',
+  );
+  assert.equal(
+    calculateArcadeRank({ gameId: 'terminal-breach', completed: false, stageReached: 2, accuracy: 99, metadata: { traceRemaining: 0 } }),
+    'C',
+  );
+  assert.equal(
+    calculateArcadeRank({ gameId: 'cadence', completed: true, stageReached: 3, accuracy: 96, metadata: { rhythmScore: 95 } }),
+    'S+',
+  );
+});
+
+test('race.service: enforces opaque IDs, playerToken auth, and racing status guard', () => {
+  const { room, player } = createRaceRoomWithAuth({ username: 'HostPlayer' }, 20);
+  assert.ok(player.id.startsWith('racer_'));
+  assert.ok(player.token.length >= 16);
+
+  // Progress update rejected while room is still 'waiting' when requireRacing is set
+  assert.throws(
+    () =>
+      updateRaceProgress(
+        room.code,
+        player.id,
+        { progress: 50, wpm: 80, accuracy: 98 },
+        { playerToken: player.token, requireRacing: true },
+      ),
+    /RACE_NOT_ACTIVE|not currently active/i,
+  );
+
+  // Wrong playerToken rejected with FORBIDDEN
+  assert.throws(
+    () =>
+      updateRaceProgress(
+        room.code,
+        player.id,
+        { progress: 50, wpm: 80, accuracy: 98 },
+        { playerToken: 'wrong-token' },
+      ),
+    /Invalid player token|FORBIDDEN/i,
+  );
 });

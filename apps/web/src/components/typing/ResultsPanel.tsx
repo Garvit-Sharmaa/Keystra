@@ -68,6 +68,13 @@ function XpBadge({
       </div>
     );
   }
+  if (status === 'error') {
+    return (
+      <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-incorrect/10 border border-incorrect/30 text-incorrect text-xs font-mono font-semibold">
+        Save failed · check connection
+      </div>
+    );
+  }
   if (xp <= 0) return null;
   return (
     <motion.div

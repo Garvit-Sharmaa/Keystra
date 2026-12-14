@@ -6,13 +6,20 @@ interface StoredOAuthExchange {
   expiresAt: number;
 }
 
-const CODE_TTL_MS = 60_000; // 60 seconds, single-use
-const codeMap     = new Map<string, StoredOAuthExchange>();
+const CODE_TTL_MS   = 60_000; // 60 seconds, single-use
+const MAX_ENTRIES   = 1_000;
+const codeMap       = new Map<string, StoredOAuthExchange>();
 
 function pruneExpired() {
   const now = Date.now();
   for (const [k, v] of codeMap) {
     if (v.expiresAt <= now) codeMap.delete(k);
+  }
+  // Evict oldest entries if cap exceeded
+  while (codeMap.size >= MAX_ENTRIES) {
+    const oldestKey = codeMap.keys().next().value;
+    if (!oldestKey) break;
+    codeMap.delete(oldestKey);
   }
 }
 

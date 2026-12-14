@@ -4,9 +4,36 @@ import { getRankForXp } from '@keystra/shared';
 export async function getDashboardData(userId: string) {
   const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
 
-  const [statsResult, historyResult] = await Promise.all([
-    // Canonical XP & level from users; aggregate counters from user_statistics; active streak from user_streaks
-    pool.query(
+  let statsResult;
+  try {
+    statsResult = await pool.query(
+      `SELECT COALESCE(us.total_sessions, 0)  AS total_sessions,
+              COALESCE(us.avg_wpm, 0)         AS avg_wpm,
+              COALESCE(us.best_wpm, 0)        AS best_wpm,
+              COALESCE(us.avg_raw_wpm, 0)     AS avg_raw_wpm,
+              COALESCE(us.avg_accuracy, 0)    AS avg_accuracy,
+              COALESCE(us.avg_consistency, 0) AS avg_consistency,
+              COALESCE(us.total_time_ms, 0)   AS total_time_ms,
+              us.last_activity_at,
+              COALESCE(u.xp, 0)               AS xp,
+              COALESCE(u.level, 1)            AS level,
+              CASE
+                WHEN st.last_active_date >= ((NOW() AT TIME ZONE COALESCE(NULLIF(st.timezone, ''), 'UTC'))::date - 1)
+                  THEN COALESCE(st.current_streak, 0)
+                WHEN COALESCE(st.streak_freezes, 0) > 0
+                  AND st.last_active_date >= ((NOW() AT TIME ZONE COALESCE(NULLIF(st.timezone, ''), 'UTC'))::date - 2)
+                  THEN COALESCE(st.current_streak, 0)
+                ELSE 0
+              END AS active_streak_days
+       FROM users u
+       LEFT JOIN user_statistics us ON us.user_id = u.id
+       LEFT JOIN user_streaks    st ON st.user_id = u.id
+       WHERE u.id = $1`,
+      [userId],
+    );
+  } catch (err: any) {
+    if (err?.code !== '42703') throw err;
+    statsResult = await pool.query(
       `SELECT COALESCE(us.total_sessions, 0)  AS total_sessions,
               COALESCE(us.avg_wpm, 0)         AS avg_wpm,
               COALESCE(us.best_wpm, 0)        AS best_wpm,
@@ -26,9 +53,10 @@ export async function getDashboardData(userId: string) {
        LEFT JOIN user_streaks    st ON st.user_id = u.id
        WHERE u.id = $1`,
       [userId, yesterday],
-    ),
-    // Last 30 sessions for WPM progression chart
-    pool.query(
+    );
+  }
+
+  const historyResult = await pool.query(
       `SELECT
          ROW_NUMBER() OVER (ORDER BY completed_at ASC) AS session_index,
          wpm, accuracy, completed_at
@@ -41,8 +69,7 @@ export async function getDashboardData(userId: string) {
        ) sub
        ORDER BY completed_at ASC`,
       [userId],
-    ),
-  ]);
+    );
 
   const stats = statsResult.rows[0] ?? {
     total_sessions: 0, avg_wpm: 0, best_wpm: 0, avg_raw_wpm: 0,
@@ -160,34 +187,45 @@ export async function getLeaderboard(
 
   if (period === 'daily') {
     const { rows } = await pool.query<{
-      user_id: string; username: string; wpm: number; accuracy: string; xp: number; level: number;
+      user_id: string; username: string; wpm: number; accuracy: string;
+      xp: number; level: number; total_sessions: number;
     }>(
-      `SELECT DISTINCT ON (ts.user_id)
-              ts.user_id, u.username, ts.wpm, ts.accuracy,
-              COALESCE(u.xp, 0) AS xp, COALESCE(u.level, 1) AS level
-         FROM typing_sessions ts
-         JOIN users u ON u.id = ts.user_id
-        WHERE ts.is_flagged = false
-          AND u.is_active = true
-          AND ts.completed_at >= CURRENT_DATE
-     ORDER BY ts.user_id, ts.wpm DESC, ts.accuracy DESC`,
+      `WITH daily_best AS (
+         SELECT DISTINCT ON (ts.user_id)
+                ts.user_id, u.username, ts.wpm, ts.accuracy,
+                COALESCE(u.xp, 0) AS xp, COALESCE(u.level, 1) AS level
+           FROM typing_sessions ts
+           JOIN users u ON u.id = ts.user_id
+          WHERE ts.is_flagged = false
+            AND u.is_active = true
+            AND ts.completed_at >= CURRENT_DATE
+       ORDER BY ts.user_id, ts.wpm DESC, ts.accuracy DESC
+       ),
+       daily_counts AS (
+         SELECT user_id, COUNT(*)::int AS total_sessions
+           FROM typing_sessions
+          WHERE is_flagged = false AND completed_at >= CURRENT_DATE
+       GROUP BY user_id
+       )
+       SELECT db.*, COALESCE(dc.total_sessions, 1) AS total_sessions
+         FROM daily_best db
+         LEFT JOIN daily_counts dc ON dc.user_id = db.user_id
+     ORDER BY db.wpm DESC, db.accuracy DESC
+        LIMIT 50`,
     );
 
-    return rows
-      .sort((a, b) => Number(b.wpm) - Number(a.wpm) || Number(b.accuracy) - Number(a.accuracy))
-      .slice(0, 50)
-      .map((r, idx) => ({
-        position:      idx + 1,
-        userId:        r.user_id,
-        username:      r.username,
-        wpm:           Number(r.wpm),
-        accuracy:      Math.round(Number(r.accuracy)),
-        xp:            Number(r.xp ?? 0),
-        level:         Number(r.level ?? 1),
-        tier:          getRankForXp(Number(r.xp ?? 0)),
-        totalSessions: 1,
-        isCurrentUser: Boolean(currentUserId && r.user_id === currentUserId),
-      }));
+    return rows.map((r, idx) => ({
+      position:      idx + 1,
+      userId:        r.user_id,
+      username:      r.username,
+      wpm:           Number(r.wpm),
+      accuracy:      Math.round(Number(r.accuracy)),
+      xp:            Number(r.xp ?? 0),
+      level:         Number(r.level ?? 1),
+      tier:          getRankForXp(Number(r.xp ?? 0)),
+      totalSessions: Number(r.total_sessions ?? 1),
+      isCurrentUser: Boolean(currentUserId && r.user_id === currentUserId),
+    }));
   }
 
   // All-time WPM leaderboard

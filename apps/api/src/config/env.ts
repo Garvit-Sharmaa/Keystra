@@ -2,23 +2,24 @@ import dotenv from 'dotenv';
 import path from 'path';
 import { z } from 'zod';
 
-// Load .env from current working directory, apps/api/.env, or monorepo root .env
+// Load .env from current working directory, monorepo root .env, or apps/api/.env
 dotenv.config();
-dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
+dotenv.config({ path: path.resolve(__dirname, '../../../../.env') });
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
 const envSchema = z.object({
-  NODE_ENV:      z.enum(['development', 'production', 'test']).default('development'),
-  API_PORT:      z.coerce.number().default(4000),
-  API_SECRET_KEY: z.string().min(32, 'API_SECRET_KEY must be at least 32 characters'),
+  NODE_ENV:       z.enum(['development', 'production', 'test']).default('development'),
+  PORT:           z.coerce.number().optional(),
+  API_PORT:       z.coerce.number().default(4000),
+  API_SECRET_KEY: z.string().min(32, 'API_SECRET_KEY must be at least 32 characters').optional(),
 
   // PostgreSQL
-  DATABASE_URL:  z.string().url(),
-  POSTGRES_HOST: z.string().default('localhost'),
-  POSTGRES_PORT: z.coerce.number().default(5432),
-  POSTGRES_USER: z.string().default('typingmaster'),
-  POSTGRES_PASSWORD: z.string(),
-  POSTGRES_DB:   z.string().default('typingmaster'),
+  DATABASE_URL:      z.string().url(),
+  POSTGRES_HOST:     z.string().default('localhost'),
+  POSTGRES_PORT:     z.coerce.number().default(5432),
+  POSTGRES_USER:     z.string().default('typingmaster'),
+  POSTGRES_PASSWORD: z.string().optional(),
+  POSTGRES_DB:       z.string().default('typingmaster'),
 
   // Redis
   REDIS_URL:     z.string().default('redis://localhost:6379'),
@@ -54,6 +55,14 @@ const envSchema = z.object({
   // The public-facing URL of this API — QStash needs an https:// target to POST to.
   // Example: https://api.keystra.app  (no trailing slash)
   PUBLIC_API_URL: z.string().url().optional(),
+}).superRefine((data, ctx) => {
+  if (data.NODE_ENV === 'production' && !data.FRONTEND_URL) {
+    ctx.addIssue({
+      code:    z.ZodIssueCode.custom,
+      path:    ['FRONTEND_URL'],
+      message: 'FRONTEND_URL is required in production for CORS and OAuth callbacks',
+    });
+  }
 });
 
 // Parse and freeze — crash early on misconfiguration

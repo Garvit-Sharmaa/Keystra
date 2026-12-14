@@ -241,7 +241,7 @@ const LiveKeyboard = React.memo(function LiveKeyboard({
     return BASE_ROWS.map((row) =>
       row.map((k) => {
         const ov = overrides[k.code];
-        return ov ? { ...k, ...ov } : k;
+        return ov ? { ...k, ...ov, shift: ov.shift } : k;
       }),
     );
   }, [keyboardLayout]);

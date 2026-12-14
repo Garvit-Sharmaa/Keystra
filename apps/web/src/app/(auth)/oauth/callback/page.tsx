@@ -2,12 +2,11 @@
 import { useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useUserStore } from '@/store/userStore';
-import { useAnalyticsStore } from '@/store/analyticsStore';
-import { useKeyboardStore } from '@/store/keyboardStore';
 import { authApi } from '@/lib/api';
 import {
   setAccessTokenCookie,
   clearAccessTokenCookie,
+  clearCachedUserData,
   scheduleGlobalRefresh,
 } from '@/hooks/useAuth';
 
@@ -35,12 +34,9 @@ export default function OAuthCallbackPage() {
 
     const completeWithTokens = async (accessToken: string, refreshToken: string, expiresIn: number) => {
       const profile = await authApi.me(accessToken);
-      useAnalyticsStore.getState().invalidate();
-      useAnalyticsStore.getState().setWeakKeys([]);
-      useAnalyticsStore.setState({ todaySessions: 0, todayXp: 0 });
-      useKeyboardStore.setState({ heatmapData: {} });
+      clearCachedUserData();
 
-      setAccessTokenCookie(accessToken);
+      setAccessTokenCookie(accessToken, expiresIn);
       setUser(
         {
           id: profile.sub,
@@ -53,7 +49,7 @@ export default function OAuthCallbackPage() {
         },
         { accessToken, refreshToken, expiresIn },
       );
-      scheduleGlobalRefresh(expiresIn, refreshToken);
+      scheduleGlobalRefresh(expiresIn);
       router.replace('/dashboard');
     };
 

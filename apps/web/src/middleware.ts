@@ -15,13 +15,25 @@ import type { NextRequest } from 'next/server';
 const PROTECTED_PATHS = ['/profile', '/achievements'];
 const AUTH_PATHS = ['/login', '/register'];
 
+function isJwtUnexpired(token: string | undefined): boolean {
+  if (!token) return false;
+  try {
+    const parts = token.split('.');
+    if (parts.length < 2) return false;
+    const base64 = parts[1]!.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
+    const payload = JSON.parse(atob(padded)) as { exp?: number };
+    return typeof payload.exp === 'number' && payload.exp * 1000 > Date.now();
+  } catch {
+    return false;
+  }
+}
+
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Check for stored auth token (set by client-side Zustand persist)
-  // We use a lightweight presence check — not full JWT verification
   const tmUserCookie = request.cookies.get('accessToken')?.value;
-  const isLoggedIn = !!tmUserCookie;
+  const isLoggedIn = isJwtUnexpired(tmUserCookie);
 
   const isProtected = PROTECTED_PATHS.some((p) => pathname.startsWith(p));
   const isAuthPage = AUTH_PATHS.some((p) => pathname.startsWith(p));
@@ -30,12 +42,21 @@ export function middleware(request: NextRequest) {
   if (isProtected && !isLoggedIn) {
     const loginUrl = new URL('/login', request.url);
     loginUrl.searchParams.set('next', pathname);
-    return NextResponse.redirect(loginUrl);
+    const res = NextResponse.redirect(loginUrl);
+    if (tmUserCookie) res.cookies.delete('accessToken');
+    return res;
   }
 
   // Redirect authenticated users away from login/register
   if (isAuthPage && isLoggedIn) {
     return NextResponse.redirect(new URL('/dashboard', request.url));
+  }
+
+  // Clean up expired accessToken cookie if present on auth pages so user isn't trapped
+  if (isAuthPage && tmUserCookie && !isLoggedIn) {
+    const res = NextResponse.next();
+    res.cookies.delete('accessToken');
+    return res;
   }
 
   return NextResponse.next();

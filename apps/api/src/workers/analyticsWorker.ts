@@ -1,6 +1,7 @@
 
-import { pool }   from '../config/database';
-import { logger } from '../utils/logger';
+import { pool }         from '../config/database';
+import { logger }       from '../utils/logger';
+import { getRankForXp } from '@keystra/shared';
 
 interface CompactKeystroke {
   k: string; e: string; c: 0 | 1; l: number; p: number;
@@ -19,10 +20,10 @@ interface KeyStat {
  *
  * Called directly by the QStash God Handler. Fully idempotent — safe to retry.
  */
-let hasProcessedColumnCache: boolean | null = null;
+let processedColumnConfirmed = false;
 
 async function hasAnalyticsProcessedColumn(): Promise<boolean> {
-  if (hasProcessedColumnCache !== null) return hasProcessedColumnCache;
+  if (processedColumnConfirmed) return true;
   try {
     const { rows } = await pool.query<{ exists: boolean }>(
       `SELECT EXISTS (
@@ -32,11 +33,14 @@ async function hasAnalyticsProcessedColumn(): Promise<boolean> {
             AND column_name  = 'analytics_processed'
        ) AS exists`,
     );
-    hasProcessedColumnCache = Boolean(rows[0]?.exists);
+    if (rows[0]?.exists) {
+      processedColumnConfirmed = true;
+      return true;
+    }
+    return false;
   } catch {
-    hasProcessedColumnCache = false;
+    return false;
   }
-  return hasProcessedColumnCache;
 }
 
 export async function processAnalytics(
@@ -103,7 +107,7 @@ export async function processAnalytics(
       );
     }
 
-    // XP already applied in sessions.service — don't double-count
+    // XP already applied in sessions.service — don't double-count, then sync denormalized xp/rank
     await client.query(
       `SELECT update_user_statistics($1, $2, $3, $4, $5, $6, $7)`,
       [
@@ -115,6 +119,16 @@ export async function processAnalytics(
         session.duration_ms,
         0,
       ],
+    );
+
+    const { rows: xpRows } = await client.query<{ xp: number }>(
+      `SELECT COALESCE(xp, 0) AS xp FROM users WHERE id = $1`,
+      [userId],
+    );
+    const canonicalXp = Number(xpRows[0]?.xp ?? 0);
+    await client.query(
+      `UPDATE user_statistics SET xp = $1, rank = $2, updated_at = NOW() WHERE user_id = $3`,
+      [canonicalXp, getRankForXp(canonicalXp), userId],
     );
 
     await client.query('COMMIT');

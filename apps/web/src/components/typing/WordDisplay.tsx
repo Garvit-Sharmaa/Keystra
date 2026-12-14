@@ -44,7 +44,7 @@ const WordDisplay = React.memo(
     return (
       <div
         ref={wrapperRef}
-        className="words-wrapper"
+        className={`words-wrapper ${FONT_SIZE_CLASS[fontSize]}`}
         onClick={onWrapperClick}
         role="textbox"
         aria-label="Typing area"
@@ -58,7 +58,7 @@ const WordDisplay = React.memo(
         />
 
         {/* Words flex-wrap container */}
-        <div className={`words-container ${FONT_SIZE_CLASS[fontSize]}`} id="words-container">
+        <div className="words-container" id="words-container">
           {words.map((word, wIdx) => (
             <span
               key={`${wIdx}-${word}`}

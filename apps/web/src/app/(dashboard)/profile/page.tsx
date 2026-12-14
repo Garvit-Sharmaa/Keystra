@@ -1,12 +1,14 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { User, Clock, History } from 'lucide-react';
+import { User, Clock, History, RefreshCw } from 'lucide-react';
 import { useUserStore, selectTokens, selectUser } from '@/store/userStore';
 import { sessionsApi, analyticsApi, type SessionHistoryItem } from '@/lib/api';
 import { XpBar } from '@/components/dashboard/StatCard';
 import type { UserRank } from '@keystra/shared';
+
+const PAGE_SIZE = 20;
 
 export default function ProfilePage() {
   const tokens = useUserStore(selectTokens);
@@ -19,32 +21,48 @@ export default function ProfilePage() {
   const [offset,    setOffset]    = useState(0);
   const [hasMore,   setHasMore]   = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [error,     setError]     = useState('');
 
+  // Load summary stats once per auth token (not re-fetched on pagination)
   useEffect(() => {
-    if (!tokens?.accessToken) {
-      setIsLoading(false);
-      return;
-    }
+    if (!tokens?.accessToken) return;
     let cancelled = false;
-    setIsLoading(true);
-    Promise.all([
-      analyticsApi.dashboard(tokens.accessToken),
-      sessionsApi.list(tokens.accessToken, 20, offset),
-    ])
-      .then(([dash, hist]) => {
+    analyticsApi
+      .dashboard(tokens.accessToken)
+      .then((dash) => {
         if (cancelled) return;
         setXp(dash.stats.xp);
         setRank((dash.stats.rank as UserRank) || 'bronze');
         setStreak(dash.stats.streakDays);
-        setSessions(hist);
-        setHasMore(hist.length === 20);
       })
-      .catch(console.error)
-      .finally(() => {
-        if (!cancelled) setIsLoading(false);
+      .catch((err) => {
+        if (!cancelled) setError(err?.message ?? 'Failed to load profile stats');
       });
     return () => { cancelled = true; };
+  }, [tokens?.accessToken]);
+
+  const loadHistory = useCallback(async () => {
+    if (!tokens?.accessToken) {
+      setIsLoading(false);
+      return;
+    }
+    setIsLoading(true);
+    setError('');
+    try {
+      // Request PAGE_SIZE + 1 so exact multiples of 20 never show a false "Next" page
+      const hist = await sessionsApi.list(tokens.accessToken, PAGE_SIZE + 1, offset);
+      setHasMore(hist.length > PAGE_SIZE);
+      setSessions(hist.slice(0, PAGE_SIZE));
+    } catch (err: any) {
+      setError(err?.message ?? 'Failed to load session history');
+    } finally {
+      setIsLoading(false);
+    }
   }, [tokens?.accessToken, offset]);
+
+  useEffect(() => {
+    void loadHistory();
+  }, [loadHistory]);
 
   if (!user) {
     return (
@@ -61,6 +79,22 @@ export default function ProfilePage() {
 
   return (
     <div className="w-full max-w-4xl mx-auto px-4 py-10 flex flex-col gap-6 animate-fade-in">
+      {error && (
+        <div
+          className="flex items-center justify-between gap-3 rounded-xl bg-incorrect/10 border border-incorrect/30 px-4 py-3 font-mono text-xs text-incorrect"
+          role="alert"
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => void loadHistory()}
+            className="flex items-center gap-1 underline hover:opacity-80"
+          >
+            <RefreshCw size={12} /> retry
+          </button>
+        </div>
+      )}
+
       {/* Header Card */}
       <div className="rounded-2xl bg-surface-1 border border-surface-3 p-6 shadow-card flex flex-col gap-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -111,7 +145,13 @@ export default function ProfilePage() {
           </div>
         ) : sessions.length === 0 ? (
           <div className="p-10 text-center font-mono text-sm text-muted">
-            No sessions yet — head to the <Link href="/practice" className="text-violet-light underline">Arena</Link> to log your first run!
+            {offset > 0 ? (
+              'No more sessions on this page.'
+            ) : (
+              <>
+                No sessions yet — head to the <Link href="/practice" className="text-violet-light underline">Arena</Link> to log your first run!
+              </>
+            )}
           </div>
         ) : (
           <div className="divide-y divide-surface-2 font-mono text-xs">
@@ -145,7 +185,7 @@ export default function ProfilePage() {
             <button
               type="button"
               disabled={offset === 0}
-              onClick={() => setOffset((o) => Math.max(0, o - 20))}
+              onClick={() => setOffset((o) => Math.max(0, o - PAGE_SIZE))}
               className="px-3 py-1 rounded border border-surface-3 text-muted hover:text-correct disabled:opacity-40"
             >
               ← Prev
@@ -153,7 +193,7 @@ export default function ProfilePage() {
             <button
               type="button"
               disabled={!hasMore}
-              onClick={() => setOffset((o) => o + 20)}
+              onClick={() => setOffset((o) => o + PAGE_SIZE)}
               className="px-3 py-1 rounded border border-surface-3 text-muted hover:text-correct disabled:opacity-40"
             >
               Next →

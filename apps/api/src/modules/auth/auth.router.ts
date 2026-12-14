@@ -15,20 +15,66 @@ import { handleOAuthCallback } from './oauth.controller';
 import { env } from '../../config/env';
 
 const router = Router();
-const FRONTEND_URL = (process.env.FRONTEND_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
+const FRONTEND_URL       = (env.FRONTEND_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+const OAUTH_STATE_COOKIE = 'keystra_oauth_state';
+
+// Domain-separated HMAC key derived from JWT_SECRET (never reuses JWT signing key directly)
+function getOAuthStateKey(): Buffer {
+  return crypto.createHash('sha256').update(`keystra:oauth-state:${env.JWT_SECRET}`).digest();
+}
+
+function parseCookieHeader(header: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!header) return out;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) out[k] = decodeURIComponent(v);
+  }
+  return out;
+}
+
+function setOAuthStateCookie(res: Response, state: string): void {
+  const parts = [
+    `${OAUTH_STATE_COOKIE}=${encodeURIComponent(state)}`,
+    'Path=/api/auth',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${Math.floor(OAUTH_STATE_TTL_MS / 1000)}`,
+  ];
+  if (env.NODE_ENV === 'production') parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearOAuthStateCookie(res: Response): void {
+  const parts = [
+    `${OAUTH_STATE_COOKIE}=`,
+    'Path=/api/auth',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=0',
+  ];
+  if (env.NODE_ENV === 'production') parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
 
 function createSignedOAuthState(provider: string): string {
-  const payload = `${provider}.${Date.now()}.${crypto.randomBytes(12).toString('hex')}`;
+  const payload = `${provider}.${Date.now()}.${crypto.randomBytes(16).toString('hex')}`;
   const sig = crypto
-    .createHmac('sha256', env.JWT_SECRET)
+    .createHmac('sha256', getOAuthStateKey())
     .update(payload)
     .digest('hex');
   return `${payload}.${sig}`;
 }
 
-function verifySignedOAuthState(provider: string, rawState: unknown): boolean {
-  if (typeof rawState !== 'string') return false;
+function verifySignedOAuthState(provider: string, rawState: unknown, cookieState: string | undefined): boolean {
+  if (typeof rawState !== 'string' || !cookieState) return false;
+  if (rawState.length !== cookieState.length) return false;
+  if (!crypto.timingSafeEqual(Buffer.from(rawState), Buffer.from(cookieState))) return false;
+
   const parts = rawState.split('.');
   if (parts.length !== 4) return false;
   const [stateProvider, tsStr, nonce, sig] = parts;
@@ -38,7 +84,7 @@ function verifySignedOAuthState(provider: string, rawState: unknown): boolean {
     return false;
   }
   const payload  = `${stateProvider}.${tsStr}.${nonce}`;
-  const expected = crypto.createHmac('sha256', env.JWT_SECRET).update(payload).digest('hex');
+  const expected = crypto.createHmac('sha256', getOAuthStateKey()).update(payload).digest('hex');
   if (sig.length !== expected.length) return false;
   return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
 }
@@ -58,11 +104,28 @@ function ensureConfigured(configured: boolean, provider: string) {
 
 function validateOAuthState(provider: string) {
   return (req: Request, res: Response, next: NextFunction) => {
-    if (!verifySignedOAuthState(provider, req.query.state)) {
+    const cookies     = parseCookieHeader(req.headers.cookie);
+    const cookieState = cookies[OAUTH_STATE_COOKIE];
+    clearOAuthStateCookie(res);
+    if (!verifySignedOAuthState(provider, req.query.state, cookieState)) {
       res.redirect(`${FRONTEND_URL}/login?error=InvalidOAuthState`);
       return;
     }
     next();
+  };
+}
+
+function authenticateOAuthCallback(provider: 'google' | 'github') {
+  return (req: Request, res: Response, next: NextFunction) => {
+    passport.authenticate(provider, { session: false }, (err: any, user: any) => {
+      if (err || !user) {
+        const errCode = typeof err?.code === 'string' ? err.code : 'OAuthFailed';
+        res.redirect(`${FRONTEND_URL}/login?error=${encodeURIComponent(errCode)}`);
+        return;
+      }
+      req.user = user;
+      next();
+    })(req, res, next);
   };
 }
 
@@ -79,6 +142,7 @@ router.get(
   ensureConfigured(isGoogleOAuthConfigured, 'Google'),
   (req, res, next) => {
     const state = createSignedOAuthState('google');
+    setOAuthStateCookie(res, state);
     passport.authenticate('google', { scope: ['profile', 'email'], session: false, state })(req, res, next);
   },
 );
@@ -87,7 +151,7 @@ router.get(
   authRateLimiter,
   ensureConfigured(isGoogleOAuthConfigured, 'Google'),
   validateOAuthState('google'),
-  passport.authenticate('google', { session: false, failureRedirect: `${FRONTEND_URL}/login?error=OAuthFailed` }),
+  authenticateOAuthCallback('google'),
   handleOAuthCallback,
 );
 
@@ -97,6 +161,7 @@ router.get(
   ensureConfigured(isGitHubOAuthConfigured, 'GitHub'),
   (req, res, next) => {
     const state = createSignedOAuthState('github');
+    setOAuthStateCookie(res, state);
     passport.authenticate('github', { scope: ['user:email'], session: false, state })(req, res, next);
   },
 );
@@ -105,7 +170,7 @@ router.get(
   authRateLimiter,
   ensureConfigured(isGitHubOAuthConfigured, 'GitHub'),
   validateOAuthState('github'),
-  passport.authenticate('github', { session: false, failureRedirect: `${FRONTEND_URL}/login?error=OAuthFailed` }),
+  authenticateOAuthCallback('github'),
   handleOAuthCallback,
 );
 

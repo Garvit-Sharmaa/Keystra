@@ -2,10 +2,10 @@
 import { pool }   from '../config/database';
 import { logger } from '../utils/logger';
 
-let hasStreakFreezeColsCache: boolean | null = null;
+let streakFreezeColsConfirmed = false;
 
 async function hasStreakFreezeCols(): Promise<boolean> {
-  if (hasStreakFreezeColsCache !== null) return hasStreakFreezeColsCache;
+  if (streakFreezeColsConfirmed) return true;
   try {
     const { rows } = await pool.query<{ exists: boolean }>(
       `SELECT EXISTS (
@@ -15,11 +15,14 @@ async function hasStreakFreezeCols(): Promise<boolean> {
             AND column_name  = 'streak_freezes'
        ) AS exists`,
     );
-    hasStreakFreezeColsCache = Boolean(rows[0]?.exists);
+    if (rows[0]?.exists) {
+      streakFreezeColsConfirmed = true;
+      return true;
+    }
+    return false;
   } catch {
-    hasStreakFreezeColsCache = false;
+    return false;
   }
-  return hasStreakFreezeColsCache;
 }
 
 function formatDateInTimeZone(date: Date, timeZone?: string): { dateStr: string; validTz: string } {
@@ -53,7 +56,7 @@ export async function processStreak(userId: string, timeZone?: string): Promise<
       VALUES ($1, 1, 1, $2::date, 1, $5)
       ON CONFLICT (user_id) DO UPDATE SET
         current_streak = CASE
-          WHEN user_streaks.last_active_date = $2::date THEN user_streaks.current_streak
+          WHEN user_streaks.last_active_date >= $2::date THEN user_streaks.current_streak
           WHEN user_streaks.last_active_date = $3::date THEN user_streaks.current_streak + 1
           WHEN user_streaks.last_active_date = $4::date AND user_streaks.streak_freezes > 0
             THEN user_streaks.current_streak + 1
@@ -62,7 +65,7 @@ export async function processStreak(userId: string, timeZone?: string): Promise<
         longest_streak = GREATEST(
           user_streaks.longest_streak,
           CASE
-            WHEN user_streaks.last_active_date = $2::date THEN user_streaks.longest_streak
+            WHEN user_streaks.last_active_date >= $2::date THEN user_streaks.longest_streak
             WHEN user_streaks.last_active_date = $3::date THEN user_streaks.current_streak + 1
             WHEN user_streaks.last_active_date = $4::date AND user_streaks.streak_freezes > 0
               THEN user_streaks.current_streak + 1
@@ -81,10 +84,7 @@ export async function processStreak(userId: string, timeZone?: string): Promise<
             THEN $3::date
           ELSE user_streaks.last_freeze_used_date
         END,
-        last_active_date = CASE
-          WHEN user_streaks.last_active_date = $2::date THEN user_streaks.last_active_date
-          ELSE $2::date
-        END,
+        last_active_date = GREATEST(user_streaks.last_active_date, $2::date),
         timezone = $5
       RETURNING current_streak AS new_streak
     `, [userId, today, yesterday, dayBefore, validTz]);
@@ -95,22 +95,19 @@ export async function processStreak(userId: string, timeZone?: string): Promise<
       VALUES ($1, 1, 1, $2::date)
       ON CONFLICT (user_id) DO UPDATE SET
         current_streak   = CASE
-          WHEN user_streaks.last_active_date = $2::date THEN user_streaks.current_streak
+          WHEN user_streaks.last_active_date >= $2::date THEN user_streaks.current_streak
           WHEN user_streaks.last_active_date = $3::date THEN user_streaks.current_streak + 1
           ELSE 1
         END,
         longest_streak   = GREATEST(
           user_streaks.longest_streak,
           CASE
-            WHEN user_streaks.last_active_date = $2::date THEN user_streaks.longest_streak
+            WHEN user_streaks.last_active_date >= $2::date THEN user_streaks.longest_streak
             WHEN user_streaks.last_active_date = $3::date THEN user_streaks.current_streak + 1
             ELSE 1
           END
         ),
-        last_active_date = CASE
-          WHEN user_streaks.last_active_date = $2::date THEN user_streaks.last_active_date
-          ELSE $2::date
-        END
+        last_active_date = GREATEST(user_streaks.last_active_date, $2::date)
       RETURNING current_streak AS new_streak
     `, [userId, today, yesterday]);
     newStreak = rows[0]?.new_streak ?? 1;

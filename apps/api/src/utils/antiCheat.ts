@@ -1,6 +1,6 @@
 
 import { ANTI_CHEAT } from '@keystra/shared';
-import type { SessionSubmitPayload } from '@keystra/shared';
+import type { SessionSubmitPayload, KeystrokeEvent } from '@keystra/shared';
 
 export interface AntiCheatResult {
   passed:      boolean;
@@ -149,6 +149,7 @@ function checkUniformRhythm(
 function checkDurationSanity(
   durationMs: number,
   totalChars:  number,
+  events:      KeystrokeEvent[],
 ): AntiCheatResult | null {
   // Can't type 10+ chars in under 1 second
   if (durationMs < 1_000 && totalChars > 10) {
@@ -166,6 +167,22 @@ function checkDurationSanity(
       confidence: 0.5,
     };
   }
+  // Cross-check reported durationMs against actual keystroke timeline span to block XP duration inflation
+  if (events.length >= 10) {
+    const firstTs = events[0]!.timestamp;
+    const lastTs  = events[events.length - 1]!.timestamp;
+    const tsSpan  = Math.max(0, lastTs - firstTs);
+    const latSum  = events.slice(1).reduce((s, e) => s + Math.max(0, e.latencyMs), 0);
+    const observedSpan = Math.max(tsSpan, latSum);
+    // Allow generous 2.5x + 20s grace for idle trailing time in timed mode, but catch gross inflation
+    if (observedSpan > 0 && durationMs > observedSpan * 2.5 + 20_000) {
+      return {
+        passed:     false,
+        flagReason: `duration_span_mismatch:reported=${durationMs}ms,observed=${observedSpan}ms`,
+        confidence: 0.2,
+      };
+    }
+  }
   return null;
 }
 
@@ -179,7 +196,7 @@ export function validateSession(payload: SessionSubmitPayload): AntiCheatResult 
     checkWpmMathAlignment(results),
     checkImpossibleSpeed(keystrokeEvents),
     checkUniformRhythm(keystrokeEvents),
-    checkDurationSanity(results.durationMs, results.totalChars),
+    checkDurationSanity(results.durationMs, results.totalChars, keystrokeEvents),
   ];
 
   for (const result of checks) {

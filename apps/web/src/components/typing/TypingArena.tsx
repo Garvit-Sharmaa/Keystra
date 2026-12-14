@@ -59,9 +59,11 @@ const ConfigBar = React.memo(function ConfigBar({
   const setSoundPack = useSettingsStore((s) => s.setSoundPack);
   const disabled     = status !== 'idle';
 
-  const cycleSound = () => {
+  const cycleSound = (e: React.MouseEvent<HTMLButtonElement>) => {
     const idx = SOUND_ORDER.indexOf(soundPack);
     setSoundPack(SOUND_ORDER[(idx + 1) % SOUND_ORDER.length]!);
+    e.currentTarget.blur();
+    document.getElementById('typing-input-capture')?.focus();
   };
 
   return (
@@ -207,7 +209,6 @@ const LessonBreadcrumb = React.memo(function LessonBreadcrumb({
 });
 
 export default function TypingArena({ lessonId }: { lessonId?: string }) {
-  const isLesson    = Boolean(lessonId);
   const status      = useTypingStore(selectStatus);
   const words       = useTypingStore(selectWords);
   const sessionKey  = useTypingStore(selectSessionKey);
@@ -215,6 +216,28 @@ export default function TypingArena({ lessonId }: { lessonId?: string }) {
   const setConfig   = useTypingStore((s) => s.setConfig);
   const initSession = useTypingStore((s) => s.initSession);
   const tokens      = useUserStore(selectTokens);
+  // Only render lesson chrome when a valid lesson is actually active (not a stale hard-refreshed forge drill)
+  const isLesson    = Boolean(
+    lessonId && (
+      (!lessonId.startsWith('forge-') && Boolean(tokens?.accessToken)) ||
+      (config.lessonId === lessonId && words.length > 0)
+    ),
+  );
+
+  // If navigating to Free Practice (/practice with no lessonId), clear any leftover lessonId/allowedKeys BEFORE engine init
+  useEffect(() => {
+    const live = useTypingStore.getState();
+    if (!lessonId && live.config.lessonId) {
+      live.setConfig({
+        mode:         'time',
+        duration:     60,
+        wordCount:    50,
+        practiceKind: 'standard',
+        lessonId:     undefined,
+        allowedKeys:  undefined,
+      });
+    }
+  }, [lessonId]);
 
   const [isRegenerating, setIsRegenerating] = useState(false);
   const [isInputFocused, setIsInputFocused] = useState(true);
@@ -226,13 +249,14 @@ export default function TypingArena({ lessonId }: { lessonId?: string }) {
   const showLiveWpm      = useSettingsStore((s) => s.showLiveWpm);
   const showLiveKeyboard = useSettingsStore((s) => s.showLiveKeyboard);
 
-  useSessionSubmit();
-  useKeyboardBridge();
-
+  // Register typing engine BEFORE session submit so mount reset clears stale guest results first
   const {
     charRefs, wordRefs, caretRef, wrapperRef, inputRef,
     handleWrapperClick, handleKeyDown, handleTextInput, startNewSession,
   } = useTypingEngine();
+
+  useSessionSubmit();
+  useKeyboardBridge();
 
   const regenerateLesson = useCallback(async () => {
     // Forge drills are client-generated (not backend lesson slugs) — restart locally
@@ -280,12 +304,14 @@ export default function TypingArena({ lessonId }: { lessonId?: string }) {
     }
   }, [isLesson, regenerateLesson, startNewSession]);
 
-  // Tab key = restart when focused on typing input or body (don't trap focus inside buttons/links)
+  // Tab key = restart when focused on typing input, body, or anywhere on ResultsPanel
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Tab') return;
+      const liveStatus = useTypingStore.getState().status;
       const active = document.activeElement as HTMLElement | null;
       const isInteractiveOutsideArena =
+        liveStatus !== 'finished' &&
         active &&
         active !== inputRef.current &&
         active !== document.body &&

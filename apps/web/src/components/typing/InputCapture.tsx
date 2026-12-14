@@ -26,7 +26,8 @@ const InputCapture = React.memo(function InputCapture({
   onFocusChange,
   disabled = false,
 }: InputCaptureProps) {
-  const composingRef = useRef(false);
+  const composingRef      = useRef(false);
+  const handledKeyDownRef = useRef(false);
 
   return (
     <input
@@ -37,7 +38,11 @@ const InputCapture = React.memo(function InputCapture({
       inputMode="text"
       onKeyDown={(e) => {
         // Ignore IME composition keys until compositionend commits them
-        if (composingRef.current || e.key === 'Process' || e.key === 'Unidentified') return;
+        if (composingRef.current || e.key === 'Process' || e.key === 'Unidentified') {
+          handledKeyDownRef.current = false;
+          return;
+        }
+        handledKeyDownRef.current = e.key.length === 1 || e.key === 'Backspace' || e.key === ' ';
         onKeyDown(e);
       }}
       onCompositionStart={() => { composingRef.current = true; }}
@@ -50,11 +55,14 @@ const InputCapture = React.memo(function InputCapture({
       onChange={(e) => {
         // Mobile soft keyboards & IME fallback when keyDown didn't deliver printable key
         if (composingRef.current) return;
+        const alreadyHandled = handledKeyDownRef.current;
+        handledKeyDownRef.current = false;
         const val = e.target.value;
+        e.target.value = '';
+        if (alreadyHandled) return;
         if (val && onTextInput) {
           onTextInput(val);
         }
-        e.target.value = '';
       }}
       onFocus={() => onFocusChange?.(true)}
       onBlur={() => onFocusChange?.(false)}

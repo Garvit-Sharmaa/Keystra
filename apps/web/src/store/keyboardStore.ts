@@ -114,6 +114,9 @@ export interface KeyboardVisualState {
    */
   heatmapData: Record<string, HeatmapKeyData>;
 
+  /** Raw logical weak-key entries kept so switching layouts (QWERTY/Dvorak/Colemak) re-indexes heatmapData */
+  rawHeatmapEntries: Array<{ keyChar: string; errorRate: number; avgLatencyMs: number; sampleCount: number }>;
+
 
   /** Show finger-color coding on key backgrounds */
   showFingerColors: boolean;
@@ -235,8 +238,29 @@ const CHAR_TO_KEY_ID: Readonly<Record<string, string>> = {
   '/': 'key-Slash', '?': 'key-Slash',
 };
 
-function resolveHeatmapKeyId(keyChar: string, keyLookup: KeyLookupMap | null): string | null {
+function resolveHeatmapKeyId(
+  keyChar: string,
+  layout: KeyboardLayout | null,
+  keyLookup: KeyLookupMap | null,
+): string | null {
   if (!keyChar) return null;
+
+  // Prefer active layout matching (handles Dvorak, Colemak, QWERTY accurately)
+  if (layout) {
+    if (keyChar === ' ') {
+      const spaceKey = layout.keys.find((k) => k.code === 'Space' || k.id === 'key-Space');
+      if (spaceKey) return spaceKey.id;
+    }
+    const lower = keyChar.toLowerCase();
+    const matched = layout.keys.find(
+      (k) =>
+        (k.display && k.display.length === 1 && k.display.toLowerCase() === lower) ||
+        (k.displayShift && k.displayShift === keyChar),
+    );
+    if (matched) return matched.id;
+  }
+
+  // Fallback before layout JSON finishes loading
   const mapped = CHAR_TO_KEY_ID[keyChar];
   if (mapped) {
     return keyLookup ? (keyLookup[mapped]?.id ?? mapped) : mapped;
@@ -249,6 +273,39 @@ function resolveHeatmapKeyId(keyChar: string, keyLookup: KeyLookupMap | null): s
   if (keyLookup?.[direct]) return keyLookup[direct].id;
   if (keyLookup?.[keyChar]) return keyLookup[keyChar].id;
   return null;
+}
+
+function buildHeatmapMap(
+  data: Array<{ keyChar: string; errorRate: number; avgLatencyMs: number; sampleCount: number }>,
+  layout: KeyboardLayout | null,
+  keyLookup: KeyLookupMap | null,
+): Record<string, HeatmapKeyData> {
+  const heatmapData: Record<string, HeatmapKeyData> = {};
+  for (const entry of data) {
+    const keyId = resolveHeatmapKeyId(entry.keyChar, layout, keyLookup);
+    if (!keyId) continue;
+
+    const existing = heatmapData[keyId];
+    if (existing) {
+      const totalSamples = existing.sampleCount + entry.sampleCount;
+      if (totalSamples > 0) {
+        heatmapData[keyId] = {
+          errorRate:
+            (existing.errorRate * existing.sampleCount + entry.errorRate * entry.sampleCount) / totalSamples,
+          avgLatencyMs:
+            (existing.avgLatencyMs * existing.sampleCount + entry.avgLatencyMs * entry.sampleCount) / totalSamples,
+          sampleCount: totalSamples,
+        };
+      }
+    } else {
+      heatmapData[keyId] = {
+        errorRate:    entry.errorRate,
+        avgLatencyMs: entry.avgLatencyMs,
+        sampleCount:  entry.sampleCount,
+      };
+    }
+  }
+  return heatmapData;
 }
 
 const IDLE_KEY_STATE: KeyVisualState = {
@@ -284,7 +341,8 @@ export const useKeyboardStore = create<KeyboardVisualState>()(
     targetKeyId:     null,
     heatmapEnabled:  false,
     heatmapMode:     'accuracy',
-    heatmapData:     {},
+    heatmapData:       {},
+    rawHeatmapEntries: [],
     showFingerColors:true,
     showKeyLabels:   true,
     hoveredKeyId:    null,
@@ -296,7 +354,9 @@ export const useKeyboardStore = create<KeyboardVisualState>()(
       for (const key of layout.keys) {
         keyStates[key.id] = { ...IDLE_KEY_STATE };
       }
-      set({ layout, keyLookup, keyStates, targetKeyId: null });
+      const rawEntries = get().rawHeatmapEntries;
+      const heatmapData = rawEntries.length > 0 ? buildHeatmapMap(rawEntries, layout, keyLookup) : get().heatmapData;
+      set({ layout, keyLookup, keyStates, heatmapData, targetKeyId: null });
     },
 
     setTargetKey: (newTargetKeyId) => {
@@ -388,35 +448,9 @@ export const useKeyboardStore = create<KeyboardVisualState>()(
     },
 
     setHeatmapData: (data) => {
-      const { keyLookup } = get();
-
-      const heatmapData: Record<string, HeatmapKeyData> = {};
-      for (const entry of data) {
-        const keyId = resolveHeatmapKeyId(entry.keyChar, keyLookup);
-        if (!keyId) continue;
-
-        const existing = heatmapData[keyId];
-        if (existing) {
-          // Merge shifted/unshifted variants sharing the same physical key
-          const totalSamples = existing.sampleCount + entry.sampleCount;
-          if (totalSamples > 0) {
-            heatmapData[keyId] = {
-              errorRate:
-                (existing.errorRate * existing.sampleCount + entry.errorRate * entry.sampleCount) / totalSamples,
-              avgLatencyMs:
-                (existing.avgLatencyMs * existing.sampleCount + entry.avgLatencyMs * entry.sampleCount) / totalSamples,
-              sampleCount: totalSamples,
-            };
-          }
-        } else {
-          heatmapData[keyId] = {
-            errorRate:    entry.errorRate,
-            avgLatencyMs: entry.avgLatencyMs,
-            sampleCount:  entry.sampleCount,
-          };
-        }
-      }
-      set({ heatmapData });
+      const { layout, keyLookup } = get();
+      const heatmapData = buildHeatmapMap(data, layout, keyLookup);
+      set({ heatmapData, rawHeatmapEntries: data });
     },
 
     toggleHeatmap:      () => set((s) => ({ heatmapEnabled:   !s.heatmapEnabled })),
@@ -440,6 +474,7 @@ export const selectTargetKeyId      = (s: KeyboardVisualState) => s.targetKeyId;
 export const selectHeatmapEnabled   = (s: KeyboardVisualState) => s.heatmapEnabled;
 export const selectHeatmapMode      = (s: KeyboardVisualState) => s.heatmapMode;
 export const selectHeatmapData      = (s: KeyboardVisualState) => s.heatmapData;
+export const selectRawHeatmapEntries = (s: KeyboardVisualState) => s.rawHeatmapEntries;
 export const selectShowFingerColors = (s: KeyboardVisualState) => s.showFingerColors;
 export const selectShowKeyLabels    = (s: KeyboardVisualState) => s.showKeyLabels;
 export const selectHoveredKeyId     = (s: KeyboardVisualState) => s.hoveredKeyId;
