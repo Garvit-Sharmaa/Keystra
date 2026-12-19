@@ -41,7 +41,14 @@ export function createApp(): Application {
     : Array.from(new Set(['http://localhost:3000', frontendOrigin]));
 
   app.use(cors({
-    origin: allowedOrigins,
+    origin: (origin, callback) => {
+      // Allow server-to-server / curl / Electron non-origin requests
+      if (!origin) return callback(null, true);
+      if (allowedOrigins.includes(origin)) return callback(null, true);
+      // Allow local loopback origin used by the Keystra Windows Desktop (.exe) shell
+      if (/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) return callback(null, true);
+      return callback(null, false);
+    },
     credentials: true,
     allowedHeaders: ['Content-Type', 'Authorization'],
     exposedHeaders: ['RateLimit-Remaining', 'X-RateLimit-Remaining'],

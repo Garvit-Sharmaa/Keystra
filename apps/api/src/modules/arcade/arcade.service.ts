@@ -173,9 +173,12 @@ export async function submitArcadeRun(userId: string, input: ArcadeRunInput) {
         newLevel  = xpRes.rows[0].new_level;
         leveledUp = xpRes.rows[0].leveled_up;
         newRank   = getRankForXp(newXp);
-        // Keep user_statistics denormalized xp/rank synced (users table has xp & level, not rank)
+        // Upsert user_statistics denormalized xp/rank (handles users without a stats row yet)
         await pool.query(
-          `UPDATE user_statistics SET xp = $1, rank = $2, updated_at = NOW() WHERE user_id = $3`,
+          `INSERT INTO user_statistics (user_id, xp, rank)
+           VALUES ($3, $1, $2)
+           ON CONFLICT (user_id) DO UPDATE
+             SET xp = EXCLUDED.xp, rank = EXCLUDED.rank, updated_at = NOW()`,
           [newXp, newRank, userId],
         );
       }

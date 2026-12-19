@@ -16,6 +16,7 @@
     "dev:web": "turbo run dev --filter=web",
     "dev:api": "turbo run dev --filter=api",
     "db:migrate": "npm run migrate --workspace=apps/api",
+    "build:desktop": "npm --prefix desktop run dist:win",
     "postinstall": "node -e \"try{require.resolve('typescript');require('child_process').execSync('npm run build --workspace=packages/shared',{stdio:'inherit'})}catch(e){if(e&&e.code!=='MODULE_NOT_FOUND')process.exit(1)}\""
   },
   "devDependencies": {

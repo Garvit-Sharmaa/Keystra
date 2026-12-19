@@ -224,9 +224,11 @@ interface ForgePanelProps {
 export default function ForgePanel({
   onLaunchDrill, isLaunching, sessionCount, xpToday,
 }: ForgePanelProps) {
-  const [isOpen, setIsOpen] = useState(() =>
-    typeof window === 'undefined' ? true : window.innerWidth >= 1024,
-  );
+  // Always initialize `true` to match SSR HTML, then collapse on narrow screens after mount
+  const [isOpen, setIsOpen] = useState(true);
+  useEffect(() => {
+    if (window.innerWidth < 1024) setIsOpen(false);
+  }, []);
   const [activeDrill, setActiveDrill] = useState<DrillType | null>(null);
 
   const tokens            = useUserStore(selectTokens);

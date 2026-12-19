@@ -1,6 +1,13 @@
 'use client';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
+export function getApiBase(): string {
+  if (typeof window !== 'undefined') {
+    const desktopUrl = (window as unknown as { __KEYSTRA_API_URL__?: string }).__KEYSTRA_API_URL__;
+    if (desktopUrl && desktopUrl.trim()) return desktopUrl.trim().replace(/\/+$/, '');
+  }
+  const envUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
+  return (envUrl || 'http://localhost:4000').replace(/\/+$/, '');
+}
 
 export class ApiError extends Error {
   constructor(
@@ -34,7 +41,7 @@ export async function apiFetch<T = unknown>(
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await fetch(`${getApiBase()}${path}`, {
     ...rest,
     headers,
     credentials: 'include',
@@ -51,7 +58,8 @@ export async function apiFetch<T = unknown>(
       path.startsWith('/api/auth/login') ||
       path.startsWith('/api/auth/register') ||
       path.startsWith('/api/auth/refresh') ||
-      path.startsWith('/api/auth/logout');
+      path.startsWith('/api/auth/logout') ||
+      path.startsWith('/api/auth/me');
 
     if (response.status === 401 && !isAuthEndpoint && !_retried && token && tokenRefresher) {
       const freshToken = await tokenRefresher().catch(() => null);
@@ -249,7 +257,7 @@ export const raceApi = {
       { method: 'POST', body: JSON.stringify(body), ...(token ? { token } : {}) },
     ),
 
-  streamUrl: (code: string) => `${API_BASE}/api/race/rooms/${encodeURIComponent(code)}/stream`,
+  streamUrl: (code: string) => `${getApiBase()}/api/race/rooms/${encodeURIComponent(code)}/stream`,
 };
 
 /** Lessons / Academy */

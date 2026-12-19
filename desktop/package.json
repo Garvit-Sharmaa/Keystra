@@ -1,0 +1,55 @@
+{
+  "name": "keystra-desktop",
+  "productName": "Keystra",
+  "version": "1.0.0",
+  "description": "Keystra — Adaptive Typing Mastery & Arcade Desktop Application",
+  "author": "Keystra",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "icon": "node scripts/generate-icon.js",
+    "prepare:web": "node scripts/prepare-web.js",
+    "start": "electron .",
+    "dist:win": "node scripts/prepare-web.js && electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.keystra.desktop",
+    "productName": "Keystra",
+    "copyright": "Copyright © 2026 Keystra",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "web-dist/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "Keystra-Setup-${version}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Keystra",
+      "uninstallDisplayName": "Keystra",
+      "runAfterFinish": true
+    }
+  }
+}

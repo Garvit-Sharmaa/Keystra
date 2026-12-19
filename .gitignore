@@ -68,6 +68,11 @@ desktop.ini
 *.swp
 *.swo
 
+# ── Desktop build artifacts ───────────────────────────────────────────────────
+desktop/dist/
+desktop/web-dist/
+desktop/node_modules/
+
 # ── Temporary / scratch files ─────────────────────────────────────────────────
 test.txt
 implementation_plan.md

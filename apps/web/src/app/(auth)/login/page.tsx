@@ -3,7 +3,7 @@ import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useAuth, sanitizeNextPath } from '@/hooks/useAuth';
-import { ApiError } from '@/lib/api';
+import { ApiError, getApiBase } from '@/lib/api';
 
 const OAUTH_ERROR_MESSAGES: Record<string, string> = {
   OAuthFailed:             'OAuth sign-in was cancelled or failed. Please try again.',
@@ -42,10 +42,15 @@ function LoginFormContent() {
   const nextPath     = sanitizeNextPath(searchParams.get('next'), '/dashboard');
   const queryError   = searchParams.get('error');
 
-  const [email,    setEmail]    = useState('');
-  const [password, setPassword] = useState('');
-  const [error,    setError]    = useState('');
-  const [loading,  setLoading]  = useState(false);
+  const [email,     setEmail]     = useState('');
+  const [password,  setPassword]  = useState('');
+  const [error,     setError]     = useState('');
+  const [loading,   setLoading]   = useState(false);
+  const [isDesktop, setIsDesktop] = useState(false);
+
+  useEffect(() => {
+    setIsDesktop(Boolean((window as unknown as { __KEYSTRA_DESKTOP__?: boolean }).__KEYSTRA_DESKTOP__));
+  }, []);
 
   useEffect(() => {
     if (queryError) {
@@ -114,30 +119,34 @@ function LoginFormContent() {
         </button>
       </form>
 
-      <div className="flex items-center gap-3">
-        <div className="flex-1 h-px bg-surface-3" />
-        <span className="text-untyped text-xs font-mono">or</span>
-        <div className="flex-1 h-px bg-surface-3" />
-      </div>
+      {!isDesktop && (
+        <>
+          <div className="flex items-center gap-3">
+            <div className="flex-1 h-px bg-surface-3" />
+            <span className="text-untyped text-xs font-mono">or</span>
+            <div className="flex-1 h-px bg-surface-3" />
+          </div>
 
-      {/* OAuth buttons */}
-      <div className="flex gap-3">
-        {[
-          { label: 'Google', icon: 'G', href: `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000'}/api/auth/google` },
-          { label: 'GitHub', icon: '⌥', href: `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000'}/api/auth/github` },
-        ].map(({ label, icon, href }) => (
-          <a
-            key={label}
-            id={`oauth-${label.toLowerCase()}`}
-            href={href}
-            className="flex-1 flex items-center justify-center gap-2 bg-surface-2 hover:bg-surface-3 hover:text-correct
-                       border border-surface-3 text-muted text-sm font-mono py-2.5 rounded-xl
-                       cursor-pointer transition-colors duration-150"
-          >
-            <span>{icon}</span> {label}
-          </a>
-        ))}
-      </div>
+          {/* OAuth buttons */}
+          <div className="flex gap-3">
+            {[
+              { label: 'Google', icon: 'G', href: `${getApiBase()}/api/auth/google` },
+              { label: 'GitHub', icon: '⌥', href: `${getApiBase()}/api/auth/github` },
+            ].map(({ label, icon, href }) => (
+              <a
+                key={label}
+                id={`oauth-${label.toLowerCase()}`}
+                href={href}
+                className="flex-1 flex items-center justify-center gap-2 bg-surface-2 hover:bg-surface-3 hover:text-correct
+                           border border-surface-3 text-muted text-sm font-mono py-2.5 rounded-xl
+                           cursor-pointer transition-colors duration-150"
+              >
+                <span>{icon}</span> {label}
+              </a>
+            ))}
+          </div>
+        </>
+      )}
 
       <p className="text-center text-sm text-muted">
         No account?{' '}

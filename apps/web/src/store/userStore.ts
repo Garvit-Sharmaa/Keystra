@@ -53,7 +53,10 @@ export const useUserStore = create<UserState>()(
       logout: () => {
         set({ user: null, tokens: null, stats: null });
         clearCookieSafe();
-        try { useUserStore.persist.clearStorage(); } catch { /* SSR guard */ }
+        // Defer clearStorage so calling logout() during synchronous rehydration never hits TDZ
+        queueMicrotask(() => {
+          try { useUserStore.persist.clearStorage(); } catch { /* SSR / private-mode guard */ }
+        });
       },
     }),
     {
@@ -61,11 +64,12 @@ export const useUserStore = create<UserState>()(
       storage: createJSONStorage(() => localStorage),
       partialize: (s) => ({ user: s.user, tokens: s.tokens }),
       onRehydrateStorage: () => (state, error) => {
-        if (error || (state?.user && !state.user.id)) {
-          useUserStore.getState().logout();
+        // NEVER reference `useUserStore` synchronously here (Temporal Dead Zone during create()).
+        // Hydration readiness (`isHydrated`) is flipped safely in useAuthLifecycle's client useEffect
+        // so SSR first render matches client first render and blocked localStorage never hangs.
+        if (state && (error || (state.user && !state.user.id))) {
+          state.logout();
         }
-        // Always mark hydrated even when localStorage throws/is corrupt so UI never hangs
-        useUserStore.getState().setHydrated(true);
       },
     },
   ),

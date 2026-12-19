@@ -201,6 +201,29 @@ export function useAuthLifecycle() {
   const router     = useRouter();
   const isHydrated = useUserStore((s) => s.isHydrated);
 
+  // Mark userStore hydrated strictly on the client after mount:
+  //  1) Avoids Zustand persist TDZ crash inside onRehydrateStorage
+  //  2) Guarantees SSR HTML (isHydrated=false) matches client initial render (zero hydration mismatch)
+  //  3) Fallback timer ensures blocked/private-mode localStorage never hangs on Loading…
+  useEffect(() => {
+    const mark = () => {
+      if (!useUserStore.getState().isHydrated) {
+        useUserStore.getState().setHydrated(true);
+      }
+    };
+    const persistApi = useUserStore.persist;
+    if (!persistApi || persistApi.hasHydrated()) {
+      mark();
+      return;
+    }
+    const unsub    = persistApi.onFinishHydration(mark);
+    const fallback = window.setTimeout(mark, 50);
+    return () => {
+      unsub();
+      window.clearTimeout(fallback);
+    };
+  }, []);
+
   const handleFailureRedirect = useCallback(() => {
     if (typeof window !== 'undefined' && isProtectedPath(window.location.pathname)) {
       const next = encodeURIComponent(window.location.pathname + window.location.search);

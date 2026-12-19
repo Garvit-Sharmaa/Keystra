@@ -33,6 +33,7 @@ interface AnalyticsState {
   setWeakKeys:     (keys: WeakKeyAnalysis[]) => void;
   setLoading:      (v: boolean) => void;
   invalidate:      () => void;
+  resetToday:      () => void;
   addTodaySession: (xpEarned: number) => void;
   recordBigrams:   (events: KeystrokeEvent[]) => void;
 }
@@ -53,6 +54,7 @@ export const useAnalyticsStore = create<AnalyticsState>()(
       setWeakKeys:  (keys)  => set({ weakKeys: keys }),
       setLoading:   (v)     => set({ isLoading: v }),
       invalidate:   ()      => set({ dashboard: null, lastFetched: null }),
+      resetToday:   ()      => set({ todayDate: todayStr(), todaySessions: 0, todayXp: 0 }),
 
       addTodaySession: (xpEarned: number) => {
         const today = todayStr();
@@ -101,11 +103,7 @@ export const useAnalyticsStore = create<AnalyticsState>()(
       }),
       onRehydrateStorage: () => (state) => {
         if (state && state.todayDate !== todayStr()) {
-          useAnalyticsStore.setState({
-            todayDate:     todayStr(),
-            todaySessions: 0,
-            todayXp:       0,
-          });
+          state.resetToday();
         }
       },
     },

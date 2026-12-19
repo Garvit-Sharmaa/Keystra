@@ -44,6 +44,11 @@ const InputCapture = React.memo(function InputCapture({
         }
         handledKeyDownRef.current = e.key.length === 1 || e.key === 'Backspace' || e.key === ' ';
         onKeyDown(e);
+        // Clear flag after the synchronous event turn so prevented desktop keystrokes
+        // never swallow a subsequent virtual-keyboard / dictation onChange event
+        if (handledKeyDownRef.current) {
+          queueMicrotask(() => { handledKeyDownRef.current = false; });
+        }
       }}
       onCompositionStart={() => { composingRef.current = true; }}
       onCompositionEnd={(e) => {
